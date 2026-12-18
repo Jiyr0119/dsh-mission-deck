@@ -1,0 +1,52 @@
+name: Publish package
+
+# Publishing is driven by the tag: `git tag v0.2.0 && git push origin v0.2.0`.
+# Authentication is npm Trusted Publishing (OIDC) — no NPM_TOKEN secret.
+# One-time setup per package on npmjs.com: Settings → Trusted Publisher →
+# GitHub Actions, owner `<owner>`, the repository name, workflow `publish.yml`.
+on:
+  push:
+    tags: ['v*']
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: publish-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm test
+      - run: pnpm typecheck
+      - name: Version must match the tag
+        shell: bash
+        run: |
+          PKG_VERSION=$(node -p "require('./package.json').version")
+          TAG_VERSION="${GITHUB_REF_NAME#v}"
+          echo "package.json: $PKG_VERSION / tag: $TAG_VERSION"
+          if [ "$PKG_VERSION" != "$TAG_VERSION" ]; then
+            echo "::error::package.json version ($PKG_VERSION) does not match tag ($TAG_VERSION); bump the version first"
+            exit 1
+          fi
+      - run: pnpm build
+      - run: pnpm smoke
+      # Trusted publishing needs a recent npm on the runner.
+      - run: npm install --global npm@latest
+      - name: Publish to npm
+        run: npm publish --access public --provenance

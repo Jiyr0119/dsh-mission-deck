@@ -1,0 +1,68 @@
+/**
+ * `/deck` — the read-only face of the mission card.
+ *
+ * The command deliberately cannot start a mission. A slash command runs on the UI side
+ * and never reaches the model, so a mission created here would leave the model unaware
+ * of the goal it is expected to satisfy. Starting is a tool call (`mission_start`), which
+ * keeps the model and the card on the same record. The command answers one question:
+ * "what did we promise, and what proves it?"
+ *
+ * @module @jiyr0119/dsh-mission-deck/host/command
+ */
+import { formatCard } from '../shared'
+import { replay, snapshotOf } from './mission'
+import type { MissionStore } from './store'
+
+/** The two outcomes a command handler may return. */
+export interface CommandResult {
+  readonly kind: 'success' | 'error'
+  readonly text: string
+}
+
+/** The command definition the platform registers. */
+export interface DeckCommand {
+  readonly name: string
+  readonly description: string
+  readonly input: { readonly hint: string }
+  handler(invocation: { readonly agent?: { readonly id?: string }, readonly rawInput: string }): Promise<CommandResult>
+}
+
+/** One-line usage text. */
+const USAGE = [
+  '任务舱命令：',
+  '  /deck status   查看当前会话的任务卡（验收、证据、stale）',
+  '  /deck help     显示这段说明',
+  '',
+  '开始任务不用命令：直接在对话里说你要交付什么，模型会调用 mission_start 冻结目标与验收标准。',
+].join('\n')
+
+/**
+ * Build the `/deck` command.
+ * @param store - journal the command reads.
+ * @returns the command definition.
+ */
+export function createDeckCommand(store: MissionStore): DeckCommand {
+  return {
+    name: 'deck',
+    description: 'Show this conversation\'s mission card: frozen acceptance criteria and the evidence behind them',
+    input: { hint: 'status | help' },
+    async handler(invocation): Promise<CommandResult> {
+      const sessionId = invocation.agent?.id
+      if (typeof sessionId !== 'string' || sessionId === '') {
+        return { kind: 'error', text: '任务舱需要会话上下文：请在对话里使用 /deck status。' }
+      }
+      const request = invocation.rawInput.trim()
+      if (request === '' || request === 'help') return { kind: 'success', text: USAGE }
+      if (request === 'status') {
+        const { events } = await store.read(sessionId)
+        const state = replay(events)
+        if (state === null) return { kind: 'success', text: '这个会话还没有任务。' }
+        return { kind: 'success', text: formatCard(snapshotOf(state, null, new Date().toISOString())) }
+      }
+      return {
+        kind: 'error',
+        text: `未知子命令：${request}。\n\n${USAGE}`,
+      }
+    },
+  }
+}

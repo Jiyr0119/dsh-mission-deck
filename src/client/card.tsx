@@ -1,0 +1,171 @@
+/**
+ * The mission card, rendered inside the chat tool row.
+ *
+ * The Host returns the snapshot as JSON text (see `src/host/tools.ts`), so the card is a
+ * pure function of that text: no remote call, no polling, no state. It renders inline
+ * styles on purpose — the browser bundle must not import platform primitives, and the
+ * card must look the same on both themes.
+ *
+ * @module @jiyr0119/dsh-mission-deck/client/card
+ */
+import type { JSX, ReactNode } from 'react'
+import { parseSnapshot, type MissionSnapshot } from '../shared'
+
+/** Props the chat tool row hands to a keyed `tool.call.toolview` entry. */
+export interface ToolviewProps {
+  /** `start` while the call runs, `result` once it settled. */
+  readonly phase?: string
+  /** Wire tool name. */
+  readonly toolName?: string
+  /** Settled result block: `content` carries the JSON string the Host returned. */
+  readonly block?: {
+    readonly content?: readonly { readonly type?: string, readonly text?: string }[]
+    readonly isError?: boolean
+    readonly error?: unknown
+  }
+  /** Typed translate seat, supplied because the entry registers `locale`. */
+  readonly t?: (key: string) => string
+}
+
+const COLORS = {
+  text: 'var(--dsw-alias-text-primary, #e8eaf0)',
+  muted: 'var(--dsw-alias-text-secondary, #98a1b2)',
+  faint: 'var(--dsw-alias-text-tertiary, #6b7383)',
+  line: 'var(--dsw-alias-border-secondary, rgba(255,255,255,.1))',
+  panel: 'var(--dsw-alias-bg-secondary, #171a21)',
+  accent: 'var(--dsw-alias-brand-primary, #5b9dff)',
+  green: 'var(--dsw-alias-state-success-primary, #3ecf8e)',
+  amber: 'var(--dsw-alias-state-warning-primary, #e6b450)',
+  red: 'var(--dsw-alias-state-error-primary, #f16d6d)',
+} as const
+
+const MONO = 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace'
+
+/** Join every text part of a tool result block. */
+function textOfBlock(block: ToolviewProps['block']): string {
+  if (block === undefined || !Array.isArray(block.content)) return ''
+  return block.content
+    .filter((part) => part !== null && typeof part === 'object' && part.type === 'text' && typeof part.text === 'string')
+    .map((part) => part.text as string)
+    .join('')
+}
+
+/** A small rounded label. */
+function Chip({ children, tone = 'neutral' }: { children: ReactNode, tone?: 'neutral' | 'green' | 'amber' | 'red' }): JSX.Element {
+  const color = tone === 'green' ? COLORS.green : tone === 'amber' ? COLORS.amber : tone === 'red' ? COLORS.red : COLORS.muted
+  return (
+    <span style={{
+      fontSize: 10.5,
+      padding: '1px 7px',
+      borderRadius: 999,
+      border: `1px solid ${tone === 'neutral' ? COLORS.line : color}`,
+      color,
+      whiteSpace: 'nowrap',
+    }}>{children}</span>
+  )
+}
+
+/** One acceptance row. */
+function AcceptanceRow({ item, t }: { item: MissionSnapshot['acceptance'][number], t: (key: string) => string }): JSX.Element {
+  const mark = item.covered ? '✓' : item.selfOnly ? '~' : '○'
+  const color = item.covered ? COLORS.green : item.selfOnly ? COLORS.amber : COLORS.faint
+  const tail = item.covered ? item.evidence.join(', ') : item.selfOnly ? t('card.self') : t('card.noEvidence')
+  return (
+    <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '3px 0', fontSize: 12.5 }}>
+      <span style={{ color, width: 12, flex: 'none', textAlign: 'center' }}>{mark}</span>
+      <span style={{ color: item.covered ? COLORS.muted : COLORS.text, flex: 1, minWidth: 0 }}>{item.text}</span>
+      <span style={{ fontFamily: MONO, fontSize: 10.5, color }}>{tail}</span>
+    </div>
+  )
+}
+
+/** One evidence row. */
+function EvidenceRow({ record, t }: { record: MissionSnapshot['evidence'][number], t: (key: string) => string }): JSX.Element {
+  const tone = record.stale ? COLORS.amber : record.self ? COLORS.amber : COLORS.muted
+  const meta = record.stale ? t('card.stale') : record.self ? t('card.self') : record.tip !== null ? record.tip : ''
+  return (
+    <div style={{
+      display: 'flex',
+      alignItems: 'center',
+      gap: 8,
+      padding: '3px 6px',
+      borderRadius: 6,
+      fontSize: 11.5,
+      background: record.stale ? 'rgba(230,180,80,.08)' : 'transparent',
+      boxShadow: record.stale ? `inset 2px 0 0 ${COLORS.amber}` : 'none',
+    }}>
+      <span style={{ fontFamily: MONO, fontSize: 10, color: tone, minWidth: 46 }}>{record.kind}</span>
+      <span style={{ fontFamily: MONO, color: COLORS.muted, flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{record.ref}</span>
+      <span style={{ fontSize: 10.5, color: tone, whiteSpace: 'nowrap' }}>{meta}</span>
+    </div>
+  )
+}
+
+/**
+ * Render one mission card.
+ * @param props - tool row phase, result block and translate seat.
+ * @returns the card, or a plain text fallback for a result this card cannot read.
+ */
+export function MissionCard(props: ToolviewProps): JSX.Element {
+  const t = props.t ?? ((key: string) => key)
+  const text = textOfBlock(props.block)
+
+  if ((props.phase ?? 'start') !== 'result') {
+    return <div style={{ fontSize: 12, color: COLORS.muted, padding: '4px 2px' }}>{t('card.running')}</div>
+  }
+
+  const snapshot = parseSnapshot(text)
+  if (snapshot === null) {
+    return <div style={{ fontFamily: MONO, fontSize: 11, color: COLORS.faint, whiteSpace: 'pre-wrap', padding: '4px 2px' }}>{text}</div>
+  }
+  if (snapshot.empty === true) {
+    return <div style={{ fontSize: 12, color: COLORS.muted, padding: '4px 2px' }}>{t('card.empty')}</div>
+  }
+
+  const delivered = snapshot.status === 'delivered'
+  const covered = snapshot.acceptance.filter((item) => item.covered).length
+
+  return (
+    <div style={{
+      border: `1px solid ${COLORS.line}`,
+      borderRadius: 10,
+      background: COLORS.panel,
+      padding: '10px 12px',
+      display: 'flex',
+      flexDirection: 'column',
+      gap: 8,
+      maxWidth: 640,
+    }}>
+      <div style={{ display: 'flex', alignItems: 'flex-start', gap: 8 }}>
+        <div style={{ flex: 1, minWidth: 0 }}>
+          <div style={{ fontSize: 13, fontWeight: 600, color: COLORS.text, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+            {snapshot.goal}
+          </div>
+          <div style={{ fontFamily: MONO, fontSize: 10.5, color: COLORS.faint, marginTop: 2 }}>
+            {snapshot.id} · {t('card.frozen')}
+          </div>
+        </div>
+        <Chip tone={delivered ? 'green' : 'neutral'}>{delivered ? t('status.delivered') : t('status.active')}</Chip>
+      </div>
+
+      <div>
+        <div style={{ fontSize: 10.5, letterSpacing: '.06em', color: COLORS.faint, marginBottom: 3 }}>
+          {t('card.acceptance')} {covered}/{snapshot.acceptance.length}
+        </div>
+        {snapshot.acceptance.map((item) => <AcceptanceRow key={item.id} item={item} t={t} />)}
+      </div>
+
+      {snapshot.evidence.length > 0 && (
+        <div>
+          <div style={{ fontSize: 10.5, letterSpacing: '.06em', color: COLORS.faint, marginBottom: 3 }}>
+            {t('card.evidence')} {snapshot.counts.evidence}
+            <span style={{ marginLeft: 8 }}>
+              {t('card.measured')} {snapshot.counts.measured} · {t('card.self')} {snapshot.counts.self} · {t('card.stale')} {snapshot.counts.stale}
+            </span>
+          </div>
+          {snapshot.evidence.slice(-6).map((record) => <EvidenceRow key={record.id} record={record} t={t} />)}
+        </div>
+      )}
+    </div>
+  )
+}

@@ -1,0 +1,130 @@
+name: Compatibility matrix
+
+# The starter pins the platform packages it compiles against: that is what makes it
+# reproducible, and also what makes it blind. This job asks the forward-looking
+# question on a schedule — does the next published DSH line still typecheck, build and
+# pass the suite against the code as committed?
+#
+# It never publishes and never touches the profile. When a leg goes red, the answer is
+# a maintenance commit (or a documented non-goal), not a hotfix in the release flow.
+#
+# The `pinned` leg is an exact version and always runs for real. `next` and `alpha` are
+# moving dist-tags, so they are probed first: if the tag is missing, the three platform
+# packages disagree on it, or the tagged version is not published yet (0.3.0-rc.4 was
+# exactly this), the leg is skipped with a notice naming the reason instead of turning
+# the matrix red. Once a leg resolves, it runs the real typecheck/build/test/smoke
+# steps and a failure there is still red — nothing here uses `continue-on-error`.
+
+on:
+  schedule:
+    # Daily, off the release hour so a broken tag is not discovered during publishing.
+    - cron: '0 3 * * *'
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'package.json'
+      - 'pnpm-lock.yaml'
+      - 'src/**'
+      - 'test/**'
+      - 'scripts/compat.mjs'
+      - '.github/workflows/compat.yml'
+
+jobs:
+  # Resolve the moving legs before scheduling them. `next=false` / `alpha=false` skips
+  # the matching job below (shown as skipped/neutral); the reason is printed here as a
+  # notice. This job does not depend on the registry being complete, only reachable
+  # enough to answer; an unexpected error here is still a failure.
+  probe:
+    runs-on: ubuntu-latest
+    outputs:
+      next: ${{ steps.legs.outputs.next }}
+      alpha: ${{ steps.legs.outputs.alpha }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - id: legs
+        run: node scripts/compat.mjs --probe next alpha
+
+  pinned:
+    name: dsh pinned (0.3.0-rc.2)
+    # No `needs: probe`: the pinned leg is an exact version and must run even when a
+    # moving tag is unavailable (or the probe itself fails).
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+
+      # Rewrites package.json: the three platform devDependencies to the leg's DSH
+      # version, and cordis to the range that version declares as its peer.
+      - name: Point platform dependencies at the leg
+        run: node scripts/compat.mjs --dsh 0.3.0-rc.2
+
+      # The lockfile still describes the pinned leg; this leg resolves its own tree.
+      - run: pnpm install --no-frozen-lockfile
+      - run: pnpm typecheck
+      - run: pnpm build
+      - run: pnpm test
+      - run: pnpm smoke
+
+  next:
+    name: dsh next
+    needs: probe
+    if: needs.probe.outputs.next == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+
+      # Rewrites package.json: the three platform devDependencies to the leg's DSH
+      # version, and cordis to the range that version declares as its peer.
+      - name: Point platform dependencies at the leg
+        run: node scripts/compat.mjs --dsh next
+
+      # The lockfile still describes the pinned leg; this leg resolves its own tree.
+      - run: pnpm install --no-frozen-lockfile
+      - run: pnpm typecheck
+      - run: pnpm build
+      - run: pnpm test
+      - run: pnpm smoke
+
+  alpha:
+    name: dsh alpha
+    needs: probe
+    if: needs.probe.outputs.alpha == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+
+      # Rewrites package.json: the three platform devDependencies to the leg's DSH
+      # version, and cordis to the range that version declares as its peer.
+      - name: Point platform dependencies at the leg
+        run: node scripts/compat.mjs --dsh alpha
+
+      # The lockfile still describes the pinned leg; this leg resolves its own tree.
+      - run: pnpm install --no-frozen-lockfile
+      - run: pnpm typecheck
+      - run: pnpm build
+      - run: pnpm test
+      - run: pnpm smoke

@@ -1,0 +1,38 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm test
+      - run: pnpm typecheck
+      - run: pnpm build
+      # The manifest promises files the build must produce (`lib/types` disappears if
+      # tsdown cleans after tsc); a missing export is invisible to npm until install.
+      - run: pnpm run check:build
+      # Loads both built bundles and calls apply() against a stub context.
+      - run: pnpm smoke
+      # Install-layer preflight: needs the DSH CLI from the registry and a writable
+      # profile. It was a separate, non-blocking workflow until it had been green twice
+      # on the pinned line (runs 47027984407 and 47027988462, 2026-12-03); it now blocks.
+      - name: Install the DSH CLI the starter is pinned to
+        run: npm install --global @deepseek-ai/dsh@0.3.0-rc.2
+      - run: node scripts/preflight.mjs --skip-build
