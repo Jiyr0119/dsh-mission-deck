@@ -13,7 +13,7 @@
  */
 import type { Context } from '@deepseek-ai/cordis';
 import z from '@deepseek-ai/schemastery';
-import type { ConfigField } from './host/config';
+import { type ConfigField } from './host/config';
 /** Resolved plugin settings. */
 export interface MissionDeckConfig {
     /** Journal directory; empty uses `<DSH_HOME>/mission-deck` (default `~/.dsh/mission-deck`). */

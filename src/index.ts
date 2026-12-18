@@ -17,7 +17,7 @@ import { ACCEPTANCE_MAX } from './shared'
 import { MissionStore, defaultJournalDir } from './host/store'
 import { createTools, type MissionTool } from './host/tools'
 import { createDeckCommand } from './host/command'
-import type { ConfigField } from './host/config'
+import { readField, type ConfigField } from './host/config'
 
 /** Resolved plugin settings. */
 export interface MissionDeckConfig {
@@ -42,7 +42,9 @@ export default {
    * @param config - resolved settings.
    */
   apply(ctx: Context, config: MissionDeckConfig = {}): void {
-    const configured = typeof config.dataDir === 'string' ? config.dataDir.trim() : ''
+    // Volatile fields arrive as live getters, so read through the field instead of
+    // testing `typeof` (a getter object is not a string and would silently fall back).
+    const configured = readField(config.dataDir, '').trim()
     const store = new MissionStore(configured === '' ? defaultJournalDir() : configured)
 
     try {

@@ -41,7 +41,8 @@ plugin.apply(ctx, { dataDir: { get: () => dir }, maxAcceptance: { get: () => 12 
 assert.deepEqual([...tools.keys()].sort(), ['mission_evidence', 'mission_start', 'mission_status'])
 assert.deepEqual([...commands.keys()], ['deck'])
 
-const exec = { agent: { id: 'smoke-session' } }
+const sessionId = `smoke-${Date.now().toString(36)}`
+const exec = { agent: { id: sessionId } }
 const call = async (name, args = {}) => {
   const text = await tools.get(name).execute(args, exec)
   return { text, snapshot: JSON.parse(text) }
@@ -58,7 +59,6 @@ assert.equal(started.snapshot.status, 'active')
 const evidenced = await call('mission_evidence', {
   kind: 'test',
   ref: 'node --test test/search.test.mjs',
-  tip: 'aaaaaaa',
   acceptance: [1],
 })
 assert.equal(evidenced.snapshot.acceptance[0].covered, true)
@@ -77,7 +77,7 @@ const status = await call('mission_status')
 assert.equal(status.snapshot.id, started.snapshot.id)
 
 const deck = commands.get('deck')
-const shown = await deck.handler({ agent: { id: 'smoke-session' }, rawInput: 'status' })
+const shown = await deck.handler({ agent: { id: sessionId }, rawInput: 'status' })
 assert.equal(shown.kind, 'success')
 assert.match(shown.text, /smoke: 把搜索延迟降到 200ms 内/u)
 assert.match(shown.text, /验收 {2}1\/2/u)
