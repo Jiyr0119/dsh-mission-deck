@@ -67,3 +67,9 @@ Stale: the `tip` is 7–40 hex characters and is neither a prefix of, nor prefix
 - `/deck` text output is Chinese only;
 - Tools do not force the model to call them; the standing nudge and the visibly empty card are the only pressure;
 - The card shows at most the last 6 evidence rows; the full record stays in the journal and `/deck status`.
+
+---
+
+<!-- family-links:start -->
+**More DSH plugins by @jiyr0119:** [Workspace Explorer](https://github.com/Jiyr0119/dsh-workspace-explorer) · [Git Review](https://github.com/Jiyr0119/dsh-git-review) · [Service Console](https://github.com/Jiyr0119/dsh-service-console) · [Write Gate](https://github.com/Jiyr0119/dsh-write-gate) · [Plugin Starter](https://github.com/Jiyr0119/dsh-plugin-starter)
+<!-- family-links:end -->

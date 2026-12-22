@@ -67,3 +67,9 @@ stale 判定：`tip` 形如 7–40 位十六进制，且与当前完整 HEAD sha
 - `/deck` 文本输出目前是中文；
 - 工具不强制模型调用；靠常驻提示与空卡提示，不靠拦截；
 - 卡片一次最多展示最近 6 条证据，完整记录在 journal 与 `/deck status`。
+
+---
+
+<!-- family-links:start -->
+**DSH 插件系列**（同一作者 @jiyr0119 的其余插件）：[工作区文件检索 Workspace Explorer](https://github.com/Jiyr0119/dsh-workspace-explorer) · [Git 审阅 Git Review](https://github.com/Jiyr0119/dsh-git-review) · [本地服务控制台 Service Console](https://github.com/Jiyr0119/dsh-service-console) · [写入前审阅闸门 Write Gate](https://github.com/Jiyr0119/dsh-write-gate) · [插件起步模板 Plugin Starter](https://github.com/Jiyr0119/dsh-plugin-starter)
+<!-- family-links:end -->
