@@ -1,11 +1,13 @@
 /**
  * 任务舱 / Mission Deck — Host half.
  *
- * Three tools and one read-only command, nothing else:
+ * Five tools and one command:
  * - `mission_start` freezes the goal and acceptance criteria;
+ * - `mission_plan` submits an optional plan (pending user approval when the gate is on);
  * - `mission_evidence` records a receipt (measured or self-reported) against them;
  * - `mission_status` reads the card back from the journal;
- * - `/deck status` prints the same card in chat.
+ * - `mission_close` closes the mission; `delivered` may ask the user via userQuestions;
+ * - `/deck` prints the card, approves or rejects a pending plan.
  *
  * `apply()` never throws: a refused registration must not take the Host's boot with it.
  *
@@ -15,7 +17,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import { ACCEPTANCE_MAX } from './shared'
 import { MissionStore, defaultJournalDir } from './host/store'
-import { createTools, type MissionTool } from './host/tools'
+import { createTools, type AcceptanceAnswer, type AcceptanceQuestion, type MissionTool } from './host/tools'
 import { createDeckCommand } from './host/command'
 import { readField, type ConfigField } from './host/config'
 import { MissionDeckService } from './host/remote'
@@ -29,8 +31,9 @@ import { defaultSwarmStateDir, readContextBudget } from './host/adapters'
  * paragraph per request would cost more than the card saves.
  */
 const USAGE_NUDGE = [
-  '任务舱：多步骤交付任务先调 mission_start 冻结验收；每完成可验证的一步调 mission_evidence（test/file/commit 为实测，note 不算；带 tip 用当前提交 sha）；',
-  '声称完成前调 mission_status；收尾调 mission_close，delivered 需全部验收有新鲜实测证据，否则用 partial/abandoned 并在 summary 说明。一句话能答的问题不要开任务。',
+  '任务舱：多步骤交付任务先调 mission_start 冻结验收；需要计划时调 mission_plan（gate: user 时要等用户 /deck approve）；',
+  '每完成可验证的一步调 mission_evidence（test/file/commit 为实测，note 不算；带 tip 用当前提交 sha）；',
+  '声称完成前调 mission_status；收尾调 mission_close，delivered 需全部验收有新鲜实测证据（acceptance: user 时还要用户确认），否则用 partial/abandoned 并在 summary 说明。',
 ].join('')
 
 /** Resolved plugin settings. */
@@ -39,13 +42,73 @@ export interface MissionDeckConfig {
   readonly dataDir?: ConfigField<string>
   /** Most acceptance criteria a mission may freeze. */
   readonly maxAcceptance?: ConfigField<number>
+  /** Plan gate: `off` (default) or `user` (mission_evidence and delivered close wait for `/deck approve`). */
+  readonly gate?: ConfigField<string>
+  /** Delivery acceptance: `auto` (default) or `user` (delivered is confirmed through userQuestions). */
+  readonly acceptance?: ConfigField<string>
 }
 
 /** Persisted settings, in form order. */
 export const Config = z.object({
   dataDir: z.string().default('').volatile(),
   maxAcceptance: z.number().default(ACCEPTANCE_MAX).min(1).max(ACCEPTANCE_MAX).step(1).volatile(),
+  gate: z.string().default('off').volatile(),
+  acceptance: z.string().default('auto').volatile(),
 })
+
+/** Option labels of the human acceptance question; only the exact accept label records. */
+const ACCEPT_LABEL = '接受交付 · Accept delivery'
+const REJECT_LABEL = '暂不接受 · Keep open'
+
+/**
+ * Resolve the `userQuestions` service lazily on every question: the service may mount
+ * after this plugin, and an unavailable service must report `unavailable`, never
+ * auto-accept.
+ * @param ctx - plugin context.
+ * @returns the acceptance channel.
+ */
+function userAcceptance(ctx: Context): (question: AcceptanceQuestion) => Promise<AcceptanceAnswer> {
+  return async (question) => {
+    const questions = ctx.get('userQuestions') as { ask?: (input: unknown) => Promise<unknown> } | undefined
+    if (questions?.ask === undefined) return { approved: false, unavailable: true }
+    try {
+      const answer = await questions.ask({
+        agent: question.agent,
+        signal: question.signal,
+        questions: [{
+          id: 'mission-deck-accept',
+          header: '交付确认',
+          question: `接受任务 ${question.missionId} 的交付？`,
+          detail: [
+            `目标：${question.goal.slice(0, 200)}`,
+            `验收：${question.covered}/${question.total} 条有新鲜实测证据${question.summary === null ? '' : `；结论：${question.summary}`}`,
+            `接受会记录为这一次交付的确认（摘要 ${question.digest}）；不接受可继续补证据，或用 partial/abandoned 结案。`,
+          ].join('\n'),
+          options: [
+            { label: ACCEPT_LABEL, description: '记录人类接受，任务以 delivered 关闭。' },
+            { label: REJECT_LABEL, description: '不记录接受，任务保持打开。' },
+          ],
+        }],
+      })
+      const record = answer as { answers?: unknown } | unknown[] | null
+      const list = Array.isArray(record)
+        ? record
+        : Array.isArray((record as { answers?: unknown } | null)?.answers)
+          ? (record as { answers: unknown[] }).answers
+          : []
+      const choice = list.find((item): item is { id?: unknown, selected?: unknown, custom?: unknown } => typeof item === 'object' && item !== null && (item as { id?: unknown }).id === 'mission-deck-accept')
+      const selected = Array.isArray(choice?.selected) ? choice.selected : []
+      const approved = selected.length === 1 && selected[0] === ACCEPT_LABEL && !choice?.custom
+      return { approved }
+    } catch (error) {
+      const code = (error as { code?: unknown, cause?: { code?: unknown } } | undefined)?.cause?.code
+        ?? (error as { code?: unknown } | undefined)?.code
+      if (code === 'ASK_CANCELLED') return { approved: false, cancelled: true }
+      console.warn('[mission-deck] userQuestions.ask failed:', error)
+      return { approved: false, unavailable: true }
+    }
+  }
+}
 
 /** Plugin entry consumed by the Cordis Loader. */
 export default {
@@ -107,7 +170,7 @@ export default {
       ctx.inject(['tools'], (scope) => {
         const tools = scope as unknown as { tools: { register(tool: unknown): () => void } }
         const disposers: Array<() => void> = []
-        for (const tool of createTools(store, config, { cwd: cwdOfExec }) as MissionTool[]) {
+        for (const tool of createTools(store, config, { cwd: cwdOfExec, askAcceptance: userAcceptance(ctx) }) as MissionTool[]) {
           try {
             disposers.push(tools.tools.register(tool))
           } catch (error) {

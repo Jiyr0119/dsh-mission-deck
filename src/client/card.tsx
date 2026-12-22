@@ -175,6 +175,22 @@ export function MissionCardView({ snapshot, t }: MissionCardViewProps): JSX.Elem
         </div>
       )}
 
+      {snapshot.plan !== null && (
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 11.5, color: COLORS.muted }}>
+          <span style={{ fontSize: 10.5, letterSpacing: '.06em', color: COLORS.faint }}>{t('card.plan')}</span>
+          <span style={{ fontFamily: MONO, fontSize: 10.5 }}>#{snapshot.plan.planId}</span>
+          <span style={{
+            fontSize: 10.5,
+            color: snapshot.plan.status === 'approved' ? COLORS.green : snapshot.plan.status === 'rejected' ? COLORS.red : COLORS.amber,
+          }}>{t(`plan.${snapshot.plan.status}`)}</span>
+          <span style={{ color: COLORS.faint, fontSize: 10.5 }}>{snapshot.plan.steps.length} steps</span>
+        </div>
+      )}
+
+      {snapshot.closed && snapshot.outcome === 'delivered' && snapshot.acceptedBy !== null && (
+        <div style={{ fontSize: 10.5, color: COLORS.faint }}>{t('card.accepted')}: {t(`accepted.${snapshot.acceptedBy}`)}</div>
+      )}
+
       <div>
         <div style={{ fontSize: 10.5, letterSpacing: '.06em', color: COLORS.faint, marginBottom: 3 }}>
           {t('card.acceptance')} {covered}/{snapshot.acceptance.length}

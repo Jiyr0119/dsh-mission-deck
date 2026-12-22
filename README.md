@@ -30,11 +30,12 @@ or paste this repository in **Plugins → Add plugin**, then restart DSH.
 | Tool | What it does |
 |---|---|
 | `mission_start(goal, acceptance[])` | Opens a mission and freezes 1–12 criteria; one open mission per conversation |
+| `mission_plan(steps, basis)` | Submits a plan (steps + a basis quoted from the goal); with `gate: user` it waits for `/deck approve` |
 | `mission_evidence(kind, ref, tip?, note?, acceptance?)` | Records one receipt; `note` is never proof; a `tip` must be a real commit in the repository (verified) and goes stale when HEAD moves |
 | `mission_status()` | Returns the card as JSON, rendered as a card in chat |
-| `mission_close(outcome, summary?)` | Closes the mission; `delivered` requires full fresh coverage |
+| `mission_close(outcome, summary?)` | Closes the mission; `delivered` requires full fresh coverage (and user acceptance with `acceptance: user`) |
 
-Commands: `/deck status` prints the text card, `/deck list` lists missions, `/deck export` writes Markdown, `/deck help` explains. Starting a mission is a tool call, not a command: say what you want delivered and the model (following the standing nudge) calls `mission_start`; if it does not, ask it to open a Mission Deck task.
+Commands: `/deck status`, `/deck list`, `/deck export`, `/deck plan`; `/deck approve [planId]` and `/deck reject [planId]` decide a pending plan; `/deck help` explains. Starting a mission is a tool call, not a command: say what you want delivered and the model (following the standing nudge) calls `mission_start`; if it does not, ask it to open a Mission Deck task.
 
 ## Why the model actually uses it
 
@@ -54,6 +55,15 @@ The plugin registers one short standing instruction through `systemPrompt.sectio
 - The panel reads through the plugin's own Typert Remote namespace `jiyr0119MissionDeck`; its `sessionId` parameter is authorized per session by the gateway, and the service never enumerates sessions;
 - Stale checks read HEAD from the session's working directory for a live session, falling back to the Host cwd; outside a git repository no stale check runs.
 
+## Configuration (the `mission-deck` row in `cordis.patch.yml`)
+
+| Field | Default | Meaning |
+|---|---|---|
+| `dataDir` | `''` | journal directory; empty = `<DSH_HOME>/mission-deck` |
+| `maxAcceptance` | `12` | most criteria one mission may freeze |
+| `gate` | `off` | `user`: `mission_evidence` and a `delivered` close wait for the user's `/deck approve` |
+| `acceptance` | `auto` | `user`: a `delivered` close is confirmed by the user through `userQuestions` |
+
 ## Team snapshot in the panel (v0.3)
 
 Below the mission card the sidebar panel shows a **read-only** aggregate:
@@ -72,8 +82,8 @@ The plugin does not force tool calls. Two things make it likely: a ~190-characte
 
 - v0.1: three tools, `/deck status`, in-chat card;
 - **v0.2 (current)**: `mission_close`, mission history, `/deck list` + `/deck export`, right-sidebar Missions panel, system-prompt nudge;
-- **v0.3 (current)**: read-only team snapshot — context budget (contextTimeline projection), the swarm board for this conversation, and the tower missions in this repository; any missing adapter simply hides;
-- v0.4: optional plan gate (`mission_plan` / `mission_verdict`, off by default);
+- **v0.3**: read-only team snapshot — context budget, swarm board, tower missions;
+- **v0.4 (current)**: `mission_plan` + `gate: user` user approval (`/deck approve`/`reject`) + `acceptance: user` human acceptance through `userQuestions`;
 - v0.5: export the mission card to memory / resume across conversations.
 
 ## How it relates to Tower

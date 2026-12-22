@@ -63,6 +63,21 @@ stale 判定：`tip` 形如 7–40 位十六进制，且与当前完整 HEAD sha
 - 面板每次轮询并行读 card + team（2.5s，隐藏时停），最新请求胜出；team 读取失败保留上一份，不清空卡片；
 - 全部为空时显示一行「未检测到 swarm / tower / context 数据（可选）」。
 
+## 计划批准（`gate: user`，v0.4）
+
+- `mission_plan(steps[], basis)`：提交 1–12 步计划；`basis` 必须是目标原话的子串（大小写/空白归一后比对），否则 `BASIS_NOT_IN_GOAL`。
+- `gate: off`（默认）：计划只记录（`recorded`），不拦任何事。
+- `gate: user`：计划提交后为 `pending`；`mission_evidence` 与 `mission_close(delivered)` 在用户批准前一律 `PLAN_NOT_APPROVED`。
+- 批准/驳回只能由用户通过命令完成：`/deck approve [planId]`、`/deck reject [planId]`；没有对应工具，模型无法自批。
+- 待批准或已驳回的计划可重新提交（planId 递增）；已批准计划锁死（`PLAN_LOCKED`）。
+
+## 人类接受（`acceptance: user`，v0.4）
+
+- `mission_close(delivered)` 在覆盖校验通过后，通过 `ctx.userQuestions.ask` 弹出问题：固定两个选项「接受交付 · Accept delivery」「暂不接受 · Keep open」；只有选中精确的接受标签且未自定义才记录。
+- 记录内容：closed 事件带 `acceptedBy: user` 与证据集合的摘要；等待期间卡片若被改动则 `STATE_CHANGED` 拒绝。
+- 失败码：`ACCEPTANCE_UNAVAILABLE`（没有 userQuestions 服务）、`ACCEPTANCE_CANCELLED`（用户取消）、`ACCEPTANCE_REJECTED`（用户选「暂不接受」或自定义）。`partial` / `abandoned` 不会弹窗。
+- 默认 `auto`：不弹窗，`acceptedBy: auto`。
+
 ## 系统提示
 
 `ctx.systemPrompt.section({ name: 'mission-deck:usage', order: 16000 })`，约 190 字，会话级常驻一次：多步任务先冻结验收、可验证一步就记证据、声称完成前查 `mission_status`、收尾 `mission_close`（delivered 需全覆盖，否则 partial/abandoned）。一句话能答的问题不要开任务。
@@ -82,6 +97,7 @@ stale 判定：`tip` 形如 7–40 位十六进制，且与当前完整 HEAD sha
 - Tower 评审只读最近一条（按 round 最大）；不展示发行/合并动作；
 
 - 只识别 sha 型指纹；没有 `tip` 的证据永远不会 stale（模型省略 tip 即可绕过 stale，delivered 仍可通过）；
+- 计划门禁与人类接受都是配置项（默认关）；开启后非交互会话里 `delivered` 会因 `ACCEPTANCE_UNAVAILABLE` 或等待批准而失败，此时应改用 `partial` / `abandoned`；
 - 无 tip 证据在非 git 目录下同样不会被判 stale；
 - `/deck` 文本输出目前是中文；
 - 工具不强制模型调用；靠常驻提示与空卡提示，不靠拦截；

@@ -34,7 +34,7 @@ dsh plugin --profile desktop add @jiyr0119/dsh-mission-deck
 | `mission_status()` | 读回任务卡（JSON，聊天里渲染成卡片，面板用同一份数据） |
 | `mission_close(outcome, summary?)` | 关闭任务；`delivered` 需全部覆盖，否则报错让你改用 `partial` / `abandoned` |
 
-命令：`/deck status` 打印文本卡片，`/deck list` 列出历史任务，`/deck export` 导出 Markdown，`/deck help` 看说明。**开始任务不用命令**：直接说要交付什么，模型（按常驻提示）会调 `mission_start`；如果它没调，直接说「用任务舱开一个任务」即可。
+命令：`/deck status` 打印文本卡片，`/deck list` 列出历史任务，`/deck export` 导出 Markdown，`/deck plan` 看计划，`/deck approve [planId]` / `/deck reject [planId]` 由你拍板待批准的计划，`/deck help` 看说明。**开始任务不用命令**：直接说要交付什么，模型（按常驻提示）会调 `mission_start`；如果它没调，直接说「用任务舱开一个任务」即可。
 
 ## 面板里的团队快照（v0.3）
 
@@ -45,6 +45,15 @@ dsh plugin --profile desktop add @jiyr0119/dsh-mission-deck
 - **Tower**：`<git-common-dir>/dsh-tower/state.json`（schema v5），显示本仓库的 mission、状态、任务进度与最近评审。
 
 不 import 任何插件，只读文件与服务；任何一个不存在都返回 `null`，面板照常显示任务卡。
+
+## 配置（profile 的 `cordis.patch.yml` → `mission-deck` 行）
+
+| 字段 | 默认 | 含义 |
+|---|---|---|
+| `dataDir` | `''` | journal 目录，空 = `<DSH_HOME>/mission-deck` |
+| `maxAcceptance` | `12` | 单个任务最多冻结的验收条数 |
+| `gate` | `off` | `user`：`mission_evidence` 与 `delivered` 关闭前必须由用户 `/deck approve` 计划 |
+| `acceptance` | `auto` | `user`：`delivered` 关闭经 `userQuestions` 固定选项由用户确认 |
 
 ## 它怎么让模型「自觉」
 
@@ -79,8 +88,8 @@ dsh plugin --profile desktop add @jiyr0119/dsh-mission-deck
 
 - v0.1：三个工具 + `/deck status` + 聊天内卡片；
 - **v0.2（当前）**：`mission_close` + 多任务历史 + `/deck list/export` + 右侧栏「任务」面板 + 系统提示 nudge；
-- **v0.3（当前）**：只读「团队快照」——上下文预算（context 投影）、本会话蜂群（swarm board）、本仓库 Tower 任务（tower state），缺哪个就隐藏哪个；
-- v0.4：可选计划门禁（`mission_plan` / `mission_verdict`，默认关）；
+- **v0.3**：只读「团队快照」——上下文预算、本会话蜂群、本仓库 Tower 任务；
+- **v0.4（当前）**：`mission_plan` 计划提交 + `gate: user` 用户批准（`/deck approve`/`reject`）+ `acceptance: user` 人类接受（`userQuestions` 固定选项）；
 - v0.5：任务卡导出到记忆 / 跨会话续接。
 
 ## 和 Tower 的区别

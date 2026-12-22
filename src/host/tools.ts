@@ -17,6 +17,7 @@
  * @module @jiyr0119/dsh-mission-deck/host/tools
  */
 import { execFile } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import {
   ACCEPTANCE_MAX,
   EVIDENCE_KINDS,
@@ -29,6 +30,7 @@ import {
   encodeSnapshot,
   type EvidenceKind,
   type MissionOutcome,
+  type MissionSnapshot,
 } from '../shared'
 import { MissionStore } from './store'
 import { replayAll, snapshotOf, type MissionState } from './mission'
@@ -40,6 +42,37 @@ export interface MissionToolsConfig {
   readonly dataDir?: ConfigField<string>
   /** Most criteria one mission may freeze. */
   readonly maxAcceptance?: ConfigField<number>
+  /** Plan gate: `off` (default) or `user` (evidence and delivered close wait for /deck approve). */
+  readonly gate?: ConfigField<string>
+  /** Delivery acceptance: `auto` (default) or `user` (delivered asks the user via userQuestions). */
+  readonly acceptance?: ConfigField<string>
+}
+
+/** Question passed to the injected human-acceptance channel. */
+export interface AcceptanceQuestion {
+  /** Calling Agent, so the question is attached to the right conversation. */
+  readonly agent: unknown
+  /** Tool cancellation signal, when the platform supplied one. */
+  readonly signal: AbortSignal | undefined
+  /** Mission being delivered. */
+  readonly missionId: string
+  /** Frozen goal. */
+  readonly goal: string
+  /** Optional closing summary. */
+  readonly summary: string | null
+  /** Digest of the evidence set the user is accepting. */
+  readonly digest: string
+  /** Criteria with fresh measured evidence. */
+  readonly covered: number
+  /** Total criteria. */
+  readonly total: number
+}
+
+/** Outcome of one human-acceptance prompt. */
+export interface AcceptanceAnswer {
+  readonly approved: boolean
+  readonly cancelled?: boolean
+  readonly unavailable?: boolean
 }
 
 /** Injectable seams used by tests. */
@@ -54,6 +87,8 @@ export interface MissionToolsOptions {
   readonly cwd?: (exec: unknown) => Promise<string | null>
   /** Commit-tip verifier; returns the full sha, null for a bad tip, or the input when verification is unavailable. */
   readonly verifyTip?: (tip: string, cwd: string) => Promise<string | null>
+  /** Human acceptance channel, required when `acceptance: 'user'`; injected by the Host. */
+  readonly askAcceptance?: (question: AcceptanceQuestion) => Promise<AcceptanceAnswer>
 }
 
 /** In-process serialization per journal file, so read-modify-append cannot interleave. */
@@ -185,6 +220,28 @@ export function createTools(
     const configured = readField(config.maxAcceptance, ACCEPTANCE_MAX)
     return Math.min(Math.max(1, Math.trunc(configured)), ACCEPTANCE_MAX)
   }
+  const gate = (): 'off' | 'user' => (String(readField(config.gate, 'off')).trim().toLowerCase() === 'user' ? 'user' : 'off')
+  const acceptance = (): 'auto' | 'user' => (String(readField(config.acceptance, 'auto')).trim().toLowerCase() === 'user' ? 'user' : 'auto')
+
+  /** Stable digest of the evidence the user is asked to accept. */
+  const digestOf = (snapshot: MissionSnapshot): string => createHash('sha256')
+    .update(JSON.stringify({
+      acceptance: snapshot.acceptance.map((item) => [item.id, item.covered, item.expired]),
+      evidence: snapshot.evidence.map((item) => [item.id, item.ref, item.tip, item.stale, item.self]),
+    }))
+    .digest('hex')
+    .slice(0, 16)
+
+  /** The open mission must have an approved plan when the plan gate is on. */
+  const requirePlan = (open: MissionState): void => {
+    if (gate() !== 'user') return
+    if (open.plan?.status === 'approved') return
+    fail(
+      'PLAN_NOT_APPROVED',
+      open.plan === null ? 'the plan gate is on and no plan was submitted' : `plan #${open.plan.planId} is not approved`,
+      'submit mission_plan, then ask the user to run /deck approve',
+    )
+  }
 
   const append = async (sessionId: string, event: { readonly kind: string } & Record<string, unknown>): Promise<void> => {
     await store.append(sessionId, { v: 1, at: now().toISOString(), ...event })
@@ -249,6 +306,90 @@ export function createTools(
         }
         if (!states.some((state) => state.id === id)) fail('ID_COLLISION', 'could not allocate a unique mission id', 'retry mission_start')
         return encodeSnapshot(snapshotOf(states, await head(exec), now().toISOString()))
+      })
+    },
+  }
+
+  const plan: MissionTool = {
+    name: 'mission_plan',
+    description:
+      'Submit a short plan for the open mission: ordered steps plus `basis`, quoted verbatim from the goal. '
+      + 'With the plan gate on, mission_evidence and mission_close(delivered) refuse until the user approves it with /deck approve. '
+      + 'With the gate off, the plan is recorded only. A plan can be resubmitted while it is pending or rejected; an approved plan is locked. '
+      + 'Returns the card snapshot (JSON).',
+    parameters: {
+      type: 'object',
+      additionalProperties: false,
+      required: ['steps', 'basis'],
+      properties: {
+        steps: {
+          type: 'array',
+          description: '1-12 ordered steps; each id is unique within the plan (`s1`, `s2`, ...).',
+          items: {
+            type: 'object',
+            additionalProperties: false,
+            required: ['id', 'text'],
+            properties: {
+              id: { type: 'string', description: 'Step id (`s1`, `s2`, ...).' },
+              text: { type: 'string', description: 'What this step produces (at most 200 characters).' },
+            },
+          },
+        },
+        basis: {
+          type: 'string',
+          description: 'The part of the goal this plan serves, quoted verbatim from `goal`.',
+        },
+      },
+    },
+    output: textOutput,
+    async execute(args, exec): Promise<string> {
+      const input = (args ?? {}) as Record<string, unknown>
+      const sessionId = sessionOf(exec, options.sessionId)
+      if (!Array.isArray(input.steps) || input.steps.length === 0) {
+        fail('BAD_ARGUMENT', 'steps must be a non-empty array', 'pass 1-12 steps as {id, text}')
+      }
+      if (input.steps.length > 12) {
+        fail('TOO_MANY_STEPS', `plan has ${input.steps.length} steps; at most 12`, 'merge or drop steps')
+      }
+      const steps: { id: string; text: string }[] = []
+      const ids = new Set<string>()
+      for (const item of input.steps) {
+        if (typeof item !== 'object' || item === null) fail('BAD_ARGUMENT', 'each step must be an object', 'pass {id, text}')
+        const raw = item as Record<string, unknown>
+        const id = textArg(raw.id, 'step id', 16)
+        const text = textArg(raw.text, 'step text', 200)
+        if (ids.has(id)) fail('BAD_ARGUMENT', `duplicate step id ${id}`, 'give every step a unique id')
+        ids.add(id)
+        steps.push({ id, text })
+      }
+      const basis = textArg(input.basis, 'basis', 400)
+      const normalize = (value: string): string => value.toLowerCase().replace(/\s+/gu, ' ').trim()
+      const basisNorm = normalize(basis)
+
+      return withLock(store.fileFor(sessionId), async () => {
+        const states = await readStates(sessionId)
+        const open = openMission(states)
+        if (open === undefined) {
+          if (states.length === 0) fail('NO_MISSION', 'no mission in this conversation', 'call mission_start first')
+          fail('MISSION_CLOSED', `mission ${states[states.length - 1]!.id} is closed`, 'call mission_start to open a new one')
+        }
+        if (open.plan?.status === 'approved') {
+          fail('PLAN_LOCKED', `plan #${open.plan.planId} is approved and cannot be replaced`, 'close the mission or open a new one')
+        }
+        if (!normalize(open.goal).includes(basisNorm)) {
+          fail('BASIS_NOT_IN_GOAL', 'basis must quote the goal verbatim', 'copy the relevant words from the mission goal into basis')
+        }
+        const planId = (open.plan?.planId ?? 0) + 1
+        await append(sessionId, {
+          kind: 'mission/plan',
+          missionId: open.id,
+          planId,
+          steps,
+          basis,
+          recorded: gate() !== 'user',
+        })
+        const next = await readStates(sessionId)
+        return encodeSnapshot(snapshotOf(next, await head(exec), now().toISOString()))
       })
     },
   }
@@ -319,6 +460,7 @@ export function createTools(
         if (states.length === 0) fail('NO_MISSION', 'no mission in this conversation', 'call mission_start first')
         fail('MISSION_CLOSED', `mission ${states[states.length - 1]!.id} is closed`, 'call mission_start to open a new one')
       }
+      requirePlan(open)
 
       const covered = Array.isArray(input.acceptance)
         ? input.acceptance.map((item) => {
@@ -404,6 +546,7 @@ export function createTools(
 
       const currentHead = await head(exec)
       const snapshot = snapshotOf(states, currentHead, now().toISOString())
+      let acceptedBy: 'user' | 'auto' | undefined
       if (outcome === 'delivered') {
         const missing = snapshot.acceptance.filter((item) => !item.covered)
         if (missing.length > 0) {
@@ -413,6 +556,38 @@ export function createTools(
             'record fresh measured evidence for those ids, or close with outcome partial or abandoned',
           )
         }
+        requirePlan(open)
+        acceptedBy = 'auto'
+        if (acceptance() === 'user') {
+          if (options.askAcceptance === undefined) {
+            fail('ACCEPTANCE_UNAVAILABLE', 'human acceptance is required but no confirmation channel is bound', 'set acceptance: auto or use outcome partial/abandoned')
+          }
+          const digest = digestOf(snapshot)
+          const answer = await options.askAcceptance({
+            agent: (exec as { agent?: unknown } | undefined)?.agent,
+            signal: (exec as { signal?: AbortSignal } | undefined)?.signal,
+            missionId: open.id,
+            goal: open.goal,
+            summary,
+            digest,
+            covered: snapshot.acceptance.length - missing.length,
+            total: snapshot.acceptance.length,
+          })
+          if (answer.unavailable === true) {
+            fail('ACCEPTANCE_UNAVAILABLE', 'the userQuestions service is unavailable; delivery cannot be confirmed', 'set acceptance: auto or use outcome partial/abandoned')
+          }
+          if (answer.cancelled === true) {
+            fail('ACCEPTANCE_CANCELLED', 'the delivery confirmation was cancelled', 'retry mission_close delivered while the user is present, or use outcome partial/abandoned')
+          }
+          if (!answer.approved) {
+            fail('ACCEPTANCE_REJECTED', 'the user did not accept the delivery', 'add what is missing, or close with outcome partial/abandoned and a summary')
+          }
+          const after = snapshotOf(await readStates(sessionId), await head(exec), now().toISOString())
+          if (digestOf(after) !== digest) {
+            fail('STATE_CHANGED', 'the card changed while waiting for the user', 'call mission_status and retry mission_close')
+          }
+          acceptedBy = 'user'
+        }
       }
 
       await append(sessionId, {
@@ -420,6 +595,7 @@ export function createTools(
         missionId: open.id,
         outcome: outcome as MissionOutcome,
         ...summary === null ? {} : { summary },
+        ...acceptedBy === undefined ? {} : { acceptedBy },
       })
       const next = await readStates(sessionId)
       return encodeSnapshot(snapshotOf(next, currentHead, now().toISOString()))
@@ -427,5 +603,5 @@ export function createTools(
     },
   }
 
-  return [start, evidence, status, close]
+  return [start, plan, evidence, status, close]
 }

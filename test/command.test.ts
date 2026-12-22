@@ -83,3 +83,55 @@ describe('/deck list and export', () => {
     expect(exported.text).toContain('half')
   })
 })
+
+describe('/deck plan approval', () => {
+  async function withPendingPlan(store: MissionStore): Promise<void> {
+    await store.append('s1', { v: 1, at: '2026-12-22T00:00:00.000Z', kind: 'mission/started', missionId: 'm-1', goal: '把搜索延迟降到 200ms 内', acceptance: ['one'] })
+    await store.append('s1', { v: 1, at: '2026-12-22T00:00:01.000Z', kind: 'mission/plan', missionId: 'm-1', planId: 1, steps: [{ id: 's1', text: '量基线' }, { id: 's2', text: '改索引' }], basis: '搜索延迟', recorded: false })
+  }
+
+  it('shows the pending plan and approves it', async () => {
+    const store = await tempStore()
+    await withPendingPlan(store)
+    const command = createDeckCommand(store)
+
+    const shown = await command.handler({ agent: { id: 's1' }, rawInput: 'plan' })
+    expect(shown.text).toContain('计划 #1')
+    expect(shown.text).toContain('待批准')
+    expect(shown.text).toContain('量基线')
+
+    const approved = await command.handler({ agent: { id: 's1' }, rawInput: 'approve' })
+    expect(approved.kind).toBe('success')
+    expect(approved.text).toContain('已批准计划 #1')
+
+    const again = await command.handler({ agent: { id: 's1' }, rawInput: 'plan' })
+    expect(again.text).toContain('已批准')
+  })
+
+  it('rejects a pending plan and lets a new one be submitted', async () => {
+    const store = await tempStore()
+    await withPendingPlan(store)
+    const command = createDeckCommand(store)
+    const rejected = await command.handler({ agent: { id: 's1' }, rawInput: 'reject 1' })
+    expect(rejected.kind).toBe('success')
+    expect(rejected.text).toContain('已驳回计划 #1')
+    await store.append('s1', { v: 1, at: '2026-12-22T00:00:02.000Z', kind: 'mission/plan', missionId: 'm-1', planId: 2, steps: [{ id: 's1', text: '换方案' }], basis: '搜索延迟', recorded: false })
+    const shown = await command.handler({ agent: { id: 's1' }, rawInput: 'plan' })
+    expect(shown.text).toContain('计划 #2')
+    expect(shown.text).toContain('待批准')
+  })
+
+  it('refuses approve for a plan id that is not current, and for a recorded plan', async () => {
+    const store = await tempStore()
+    await withPendingPlan(store)
+    const command = createDeckCommand(store)
+    const wrong = await command.handler({ agent: { id: 's1' }, rawInput: 'approve 9' })
+    expect(wrong.kind).toBe('error')
+    expect(wrong.text).toContain('当前计划是 #1')
+    await store.append('s2', { v: 1, at: '2026-12-22T00:00:00.000Z', kind: 'mission/started', missionId: 'm-2', goal: 'g', acceptance: ['one'] })
+    await store.append('s2', { v: 1, at: '2026-12-22T00:00:01.000Z', kind: 'mission/plan', missionId: 'm-2', planId: 1, steps: [{ id: 's1', text: 'x' }], basis: 'g', recorded: true })
+    const recorded = await command.handler({ agent: { id: 's2' }, rawInput: 'approve' })
+    expect(recorded.kind).toBe('error')
+    expect(recorded.text).toContain('gate: off')
+  })
+})

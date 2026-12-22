@@ -69,6 +69,21 @@ session id / working directory:
 - When every adapter is empty the panel shows one muted "no swarm, tower or context data
   found (optional)" line.
 
+## Plan approval (`gate: user`, v0.4)
+
+- `mission_plan(steps[], basis)`: submit 1–12 ordered steps; `basis` must be a substring of the frozen goal (case/whitespace-normalized) or it fails with `BASIS_NOT_IN_GOAL`.
+- `gate: off` (default): the plan is recorded (`recorded`) and blocks nothing.
+- `gate: user`: the plan starts `pending`; `mission_evidence` and `mission_close(delivered)` fail with `PLAN_NOT_APPROVED` until the user approves.
+- Only the user can approve or reject, through commands: `/deck approve [planId]`, `/deck reject [planId]`. There is no approve tool, so the model cannot approve its own plan.
+- A pending or rejected plan can be resubmitted (planId increments); an approved plan is locked (`PLAN_LOCKED`).
+
+## Human acceptance (`acceptance: user`, v0.4)
+
+- After coverage passes, `mission_close(delivered)` asks through `ctx.userQuestions.ask` with two fixed options: 「接受交付 · Accept delivery」 and 「暂不接受 · Keep open」. Only the exact accept label with no custom text records acceptance.
+- The closed event stores `acceptedBy: user` and a digest of the accepted evidence; if the card changes while waiting, the close fails with `STATE_CHANGED`.
+- Failure codes: `ACCEPTANCE_UNAVAILABLE` (no userQuestions service), `ACCEPTANCE_CANCELLED` (question cancelled), `ACCEPTANCE_REJECTED` (the other option or custom text). `partial` / `abandoned` never prompt.
+- Default `auto`: no prompt, `acceptedBy: auto`.
+
 ## System prompt
 
 `ctx.systemPrompt.section({ name: 'mission-deck:usage', order: 16000 })`, about 190 characters, once per session: freeze acceptance before a multi-step task, record evidence as work lands, check `mission_status` before claiming completion, close with `mission_close` (delivered needs full coverage, otherwise partial/abandoned). A question answerable in one line needs no mission.
@@ -89,6 +104,7 @@ session id / working directory:
 
 - Only sha-like fingerprints are recognised; evidence without a `tip` never goes stale (a model can omit it, and `delivered` still passes);
 - Evidence without a tip is also never stale outside a git repository;
+- The plan gate and human acceptance are settings (off by default). With them on, a non-interactive session cannot close as `delivered` (it fails on `ACCEPTANCE_UNAVAILABLE` or waits for approval); use `partial` / `abandoned` there;
 - `/deck` text output is Chinese only;
 - Tools do not force the model to call them; the standing nudge and the visibly empty card are the only pressure;
 - The card shows at most the last 6 evidence rows; the full record stays in the journal and `/deck status`.

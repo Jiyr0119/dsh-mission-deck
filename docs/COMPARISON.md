@@ -37,8 +37,9 @@ Adopted already: evidence kinds separated from self-report, commit-fingerprint s
 
 Adopted in 0.2.1: **stable error codes + next action** (`[mission:<CODE>] … next: …`, e.g. `UNMET_ACCEPTANCE` with the uncovered ids) and **tip verification** (`git rev-parse --verify <tip>^{commit}`, normalized to the full sha; a non-commit is refused with `TIP_NOT_COMMIT`).
 
+Also adopted in 0.4: **human acceptance** (fixed `userQuestions` option; no tool argument can fake it).
+
 Still worth borrowing next:
-3. **Human acceptance** for `delivered` when the user asked to approve it (Tower does this through `userQuestions.ask` with a fixed option).
 4. **Shape registry** if mission kinds appear later (`build` / `survey` / `artifact`), so the state machine is per-kind instead of `if (kind === …)`.
 
 Deliberately not borrowed: worktrees, merge gating, review rounds, 23 tools, session takeover. Those are Tower's job; duplicating them is how a light plugin becomes a heavy one.

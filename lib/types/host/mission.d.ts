@@ -53,6 +53,30 @@ export interface MissionState {
     readonly outcome: MissionOutcome | null;
     /** Closing summary, or null. */
     readonly summary: string | null;
+    /** Optional plan for this mission, or null. */
+    readonly plan: PlanState | null;
+    /** Who accepted a delivered close, or null. */
+    readonly acceptedBy: 'user' | 'auto' | null;
+}
+/** One plan step. */
+export interface PlanStepState {
+    /** Step id inside the plan. */
+    readonly id: string;
+    /** What the step produces. */
+    readonly text: string;
+}
+/** One submitted plan. */
+export interface PlanState {
+    /** Plan number inside the mission. */
+    readonly planId: number;
+    /** Steps in order. */
+    readonly steps: readonly PlanStepState[];
+    /** Quoted basis from the user's goal. */
+    readonly basis: string;
+    /** pending = waiting for the user; recorded = gate off; approved / rejected. */
+    readonly status: 'pending' | 'recorded' | 'approved' | 'rejected';
+    /** ISO-8601 submission time. */
+    readonly submittedAt: string;
 }
 /**
  * Whether one evidence record is stale against the current HEAD.

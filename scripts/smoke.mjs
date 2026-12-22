@@ -46,7 +46,7 @@ await new Promise((resolve) => setTimeout(resolve, 50))
 
 assert.deepEqual(
   [...tools.keys()].sort(),
-  ['mission_close', 'mission_evidence', 'mission_start', 'mission_status'],
+  ['mission_close', 'mission_evidence', 'mission_plan', 'mission_start', 'mission_status'],
 )
 assert.deepEqual([...commands.keys()], ['deck'])
 assert.equal(sections.has('mission-deck:usage'), true)
@@ -67,6 +67,13 @@ assert.equal(started.snapshot.acceptance.length, 2)
 
 // delivered is refused until every criterion has measured evidence
 await assert.rejects(() => call('mission_close', { outcome: 'delivered' }), /acceptance 1, 2/u)
+
+const planned = await call('mission_plan', {
+  steps: [{ id: 's1', text: 'measure' }, { id: 's2', text: 'fix' }],
+  basis: '把搜索延迟降到 200ms 内',
+})
+assert.equal(planned.snapshot.plan.planId, 1)
+assert.equal(planned.snapshot.plan.status, 'recorded')
 
 const first = await call('mission_evidence', {
   kind: 'test',

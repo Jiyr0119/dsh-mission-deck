@@ -84,3 +84,27 @@ describe('card fields', () => {
     expect(snapshot.history.map((item) => item.id)).toEqual(['m-1'])
   })
 })
+
+describe('plan replay', () => {
+  it('tracks pending → approved and ignores a plan after approval', () => {
+    const events = [
+      START,
+      ev('mission/plan', '2026-12-18T00:00:01.000Z', { missionId: 'm-1', planId: 1, steps: [{ id: 's1', text: 'a' }], basis: 'g', recorded: false }),
+      ev('mission/plan-approved', '2026-12-18T00:00:02.000Z', { missionId: 'm-1', planId: 1 }),
+      ev('mission/plan', '2026-12-18T00:00:03.000Z', { missionId: 'm-1', planId: 2, steps: [{ id: 's1', text: 'b' }], basis: 'g', recorded: false }),
+    ]
+    const [state] = replayAll(events)
+    expect(state?.plan?.planId).toBe(1)
+    expect(state?.plan?.status).toBe('approved')
+  })
+
+  it('records who accepted a delivered close', () => {
+    const events = [
+      START,
+      ev('mission/closed', '2026-12-18T00:00:01.000Z', { missionId: 'm-1', outcome: 'delivered', acceptedBy: 'user' }),
+    ]
+    const snapshot = snapshotOf(replayAll(events), null, '2026-12-18T00:00:02.000Z')
+    expect(snapshot.acceptedBy).toBe('user')
+    expect(snapshot.closed).toBe(true)
+  })
+})

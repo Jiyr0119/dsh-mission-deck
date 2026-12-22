@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { MissionStore } from '../src/host/store'
-import { createTools, type MissionTool } from '../src/host/tools'
+import { createTools, type AcceptanceQuestion, type MissionTool, type MissionToolsOptions } from '../src/host/tools'
 import { parseSnapshot, type MissionSnapshot } from '../src/shared'
 
 const dirs: string[] = []
@@ -185,5 +185,128 @@ describe('mission_close', () => {
 
   it('refuses to close when nothing is open', async () => {
     await expect(tool('mission_close').execute({ outcome: 'partial' }, exec)).rejects.toThrow(/no open mission/u)
+  })
+})
+
+describe('plan gate (gate: user)', () => {
+  function gated(options: Record<string, unknown> = {}) {
+    return createTools(store, { gate: 'user' }, {
+      head: async () => head,
+      now: () => new Date(Date.UTC(2026, 11, 18, 0, 0, clock++)),
+      verifyTip: async (tip) => tip,
+      ...options,
+    })
+  }
+  function callGated(tool: MissionTool, args: Record<string, unknown>) {
+    return tool.execute(args, exec)
+  }
+
+  it('blocks evidence until the plan is approved and locks an approved plan', async () => {
+    const tools2 = gated()
+    const start = tools2.find((t) => t.name === 'mission_start')!
+    const plan = tools2.find((t) => t.name === 'mission_plan')!
+    const evidence = tools2.find((t) => t.name === 'mission_evidence')!
+    const status = tools2.find((t) => t.name === 'mission_status')!
+
+    const started = JSON.parse(await callGated(start, { goal: '把搜索延迟降到 200ms 内', acceptance: ['p95 < 200ms'] })) as { id: string }
+    await expect(callGated(evidence, { kind: 'test', ref: 'run_1' })).rejects.toThrow(/PLAN_NOT_APPROVED/u)
+
+    await expect(callGated(plan, { steps: [{ id: 's1', text: '量基线' }], basis: '预算不够' })).rejects.toThrow(/BASIS_NOT_IN_GOAL/u)
+
+    const pending = JSON.parse(await callGated(plan, {
+      steps: [{ id: 's1', text: '量基线' }, { id: 's2', text: '改索引' }],
+      basis: '搜索延迟降到 200ms',
+    })) as { plan: { planId: number, status: string, steps: unknown[] } }
+    expect(pending.plan.planId).toBe(1)
+    expect(pending.plan.status).toBe('pending')
+    expect(pending.plan.steps).toHaveLength(2)
+
+    await callGated(evidence, { kind: 'test', ref: 'run_1' }).catch((error: Error) => expect(error.message).toMatch(/PLAN_NOT_APPROVED/u))
+
+    // the user approves through /deck approve (same journal event)
+    await store.append('session-1', {
+      v: 1, at: new Date().toISOString(), kind: 'mission/plan-approved', missionId: started.id, planId: 1,
+    })
+    const approved = JSON.parse(await callGated(status, {})) as { plan: { status: string } }
+    expect(approved.plan.status).toBe('approved')
+
+    await expect(callGated(plan, { steps: [{ id: 's1', text: '再来' }], basis: '搜索延迟' })).rejects.toThrow(/PLAN_LOCKED/u)
+    const ok = await callGated(evidence, { kind: 'test', ref: 'run_1', acceptance: [1] })
+    expect(JSON.parse(ok).acceptance[0].covered).toBe(true)
+  })
+
+  it('records a plan without approval when the gate is off', async () => {
+    await store.append('session-plain', { v: 1, at: new Date().toISOString(), kind: 'mission/started', missionId: 'm-plain', goal: 'plain goal', acceptance: ['one'] })
+    const plain = createTools(store, {}, { head: async () => head, now: () => new Date(), verifyTip: async (tip) => tip })
+    const plainExec = { agent: { id: 'session-plain' } }
+    const plan = plain.find((t) => t.name === 'mission_plan')!
+    const planOut = JSON.parse(await plan.execute({ steps: [{ id: 's1', text: 'do it' }], basis: 'plain goal' }, plainExec)) as { plan: { status: string, planId: number } }
+    expect(planOut.plan.status).toBe('recorded')
+    expect(planOut.plan.planId).toBe(1)
+    const evidence = plain.find((t) => t.name === 'mission_evidence')!
+    const evOut = JSON.parse(await evidence.execute({ kind: 'test', ref: 'run_1', acceptance: [1] }, plainExec)) as { acceptance: { covered: boolean }[] }
+    expect(evOut.acceptance[0].covered).toBe(true)
+  })
+})
+
+describe('human acceptance (acceptance: user)', () => {
+  function accepting(ask: MissionToolsOptions['askAcceptance']) {
+    return createTools(store, { acceptance: 'user' }, {
+      head: async () => head,
+      now: () => new Date(Date.UTC(2026, 11, 18, 0, 0, clock++)),
+      verifyTip: async (tip) => tip,
+      askAcceptance: ask,
+    })
+  }
+
+  async function coveredSession(tools3: MissionTool[], session = 'session-accept') {
+    const exec3 = { agent: { id: session } }
+    const start = tools3.find((t) => t.name === 'mission_start')!
+    const evidence = tools3.find((t) => t.name === 'mission_evidence')!
+    const close = tools3.find((t) => t.name === 'mission_close')!
+    await start.execute({ goal: 'g', acceptance: ['one'] }, exec3)
+    await evidence.execute({ kind: 'test', ref: 'run_1', tip: head, acceptance: [1] }, exec3)
+    return { close, exec3 }
+  }
+
+  it('closes delivered only after the user selects the accept option', async () => {
+    const asked: AcceptanceQuestion[] = []
+    const tools3 = accepting(async (question) => { asked.push(question); return { approved: true } })
+    const { close, exec3 } = await coveredSession(tools3)
+    const snapshot = JSON.parse(await close.execute({ outcome: 'delivered', summary: 'done' }, exec3)) as { closed: boolean, acceptedBy: string | null, outcome: string }
+    expect(snapshot.closed).toBe(true)
+    expect(snapshot.acceptedBy).toBe('user')
+    expect(asked).toHaveLength(1)
+    expect(asked[0]?.missionId).toBeDefined()
+    expect(asked[0]?.covered).toBe(1)
+  })
+
+  it('refuses delivered when the user rejects, cancels or no channel exists', async () => {
+    const rejecting = accepting(async () => ({ approved: false }))
+    const { close, exec3 } = await coveredSession(rejecting, 'session-reject')
+    await expect(close.execute({ outcome: 'delivered' }, exec3)).rejects.toThrow(/ACCEPTANCE_REJECTED/u)
+
+    const cancelling = accepting(async () => ({ approved: false, cancelled: true }))
+    const covered2 = await coveredSession(cancelling, 'session-cancel')
+    await expect(covered2.close.execute({ outcome: 'delivered' }, covered2.exec3)).rejects.toThrow(/ACCEPTANCE_CANCELLED/u)
+
+    const unavailable = accepting(async () => ({ approved: false, unavailable: true }))
+    const covered3 = await coveredSession(unavailable, 'session-unavailable')
+    await expect(covered3.close.execute({ outcome: 'delivered' }, covered3.exec3)).rejects.toThrow(/ACCEPTANCE_UNAVAILABLE/u)
+
+    const none = accepting(undefined)
+    const covered4 = await coveredSession(none, 'session-none')
+    await expect(covered4.close.execute({ outcome: 'delivered' }, covered4.exec3)).rejects.toThrow(/ACCEPTANCE_UNAVAILABLE/u)
+  })
+
+  it('does not ask the user for partial or abandoned closes', async () => {
+    let asked = 0
+    const tools3 = accepting(async () => { asked += 1; return { approved: true } })
+    const exec3 = { agent: { id: 'session-partial' } }
+    await tools3.find((t) => t.name === 'mission_start')!.execute({ goal: 'g', acceptance: ['one'] }, exec3)
+    const snapshot = JSON.parse(await tools3.find((t) => t.name === 'mission_close')!.execute({ outcome: 'partial', summary: 'half' }, exec3)) as { outcome: string, acceptedBy: string | null }
+    expect(snapshot.outcome).toBe('partial')
+    expect(snapshot.acceptedBy).toBeNull()
+    expect(asked).toBe(0)
   })
 })

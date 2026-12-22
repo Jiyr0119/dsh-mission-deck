@@ -20,7 +20,7 @@ export interface DeckCommand {
 }
 /**
  * Build the `/deck` command.
- * @param store - journal the command reads.
+ * @param store - journal the command reads (and, for approve/reject, appends to).
  * @returns the command definition.
  */
 export declare function createDeckCommand(store: MissionStore): DeckCommand;

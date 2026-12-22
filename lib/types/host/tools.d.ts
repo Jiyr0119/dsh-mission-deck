@@ -6,6 +6,35 @@ export interface MissionToolsConfig {
     readonly dataDir?: ConfigField<string>;
     /** Most criteria one mission may freeze. */
     readonly maxAcceptance?: ConfigField<number>;
+    /** Plan gate: `off` (default) or `user` (evidence and delivered close wait for /deck approve). */
+    readonly gate?: ConfigField<string>;
+    /** Delivery acceptance: `auto` (default) or `user` (delivered asks the user via userQuestions). */
+    readonly acceptance?: ConfigField<string>;
+}
+/** Question passed to the injected human-acceptance channel. */
+export interface AcceptanceQuestion {
+    /** Calling Agent, so the question is attached to the right conversation. */
+    readonly agent: unknown;
+    /** Tool cancellation signal, when the platform supplied one. */
+    readonly signal: AbortSignal | undefined;
+    /** Mission being delivered. */
+    readonly missionId: string;
+    /** Frozen goal. */
+    readonly goal: string;
+    /** Optional closing summary. */
+    readonly summary: string | null;
+    /** Digest of the evidence set the user is accepting. */
+    readonly digest: string;
+    /** Criteria with fresh measured evidence. */
+    readonly covered: number;
+    /** Total criteria. */
+    readonly total: number;
+}
+/** Outcome of one human-acceptance prompt. */
+export interface AcceptanceAnswer {
+    readonly approved: boolean;
+    readonly cancelled?: boolean;
+    readonly unavailable?: boolean;
 }
 /** Injectable seams used by tests. */
 export interface MissionToolsOptions {
@@ -19,6 +48,8 @@ export interface MissionToolsOptions {
     readonly cwd?: (exec: unknown) => Promise<string | null>;
     /** Commit-tip verifier; returns the full sha, null for a bad tip, or the input when verification is unavailable. */
     readonly verifyTip?: (tip: string, cwd: string) => Promise<string | null>;
+    /** Human acceptance channel, required when `acceptance: 'user'`; injected by the Host. */
+    readonly askAcceptance?: (question: AcceptanceQuestion) => Promise<AcceptanceAnswer>;
 }
 /** Tool result text is JSON; `render` turns it into one text block. */
 declare const textOutput: {

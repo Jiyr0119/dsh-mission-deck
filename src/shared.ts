@@ -45,7 +45,7 @@ export const EVIDENCE_KINDS = ['test', 'file', 'commit', 'review', 'note'] as co
 export const OUTCOMES = ['delivered', 'partial', 'abandoned'] as const
 
 /** Tools whose result the chat card replaces. */
-export const CARD_TOOL_NAMES = ['mission_start', 'mission_evidence', 'mission_status', 'mission_close'] as const
+export const CARD_TOOL_NAMES = ['mission_start', 'mission_evidence', 'mission_status', 'mission_close', 'mission_plan'] as const
 
 /** One accepted evidence kind. */
 export type EvidenceKind = (typeof EVIDENCE_KINDS)[number]
@@ -87,6 +87,26 @@ export interface EvidenceView {
   readonly stale: boolean
   /** ISO-8601 time the record was written. */
   readonly at: string
+}
+
+/** One step of an optional plan. */
+export interface PlanStepView {
+  /** Stable id inside the plan (`s1`, `s2`, ...). */
+  readonly id: string
+  /** What this step produces. */
+  readonly text: string
+}
+
+/** Optional plan for an open mission. */
+export interface PlanView {
+  /** Incrementing plan number inside the mission. */
+  readonly planId: number
+  /** Steps in order. */
+  readonly steps: readonly PlanStepView[]
+  /** The part of the goal this plan serves, quoted from the user's words. */
+  readonly basis: string
+  /** pending = waiting for the user; approved = unlocked; recorded = gate is off. */
+  readonly status: 'pending' | 'approved' | 'rejected' | 'recorded'
 }
 
 /** One past mission, as listed in the card's history footer. */
@@ -141,6 +161,10 @@ export interface MissionSnapshot {
   readonly canClose: boolean
   /** Acceptance ids still lacking fresh measured evidence. */
   readonly uncovered: readonly number[]
+  /** Current plan, or null when none was submitted. */
+  readonly plan: PlanView | null
+  /** Who accepted a delivered close: user or auto; null while open. */
+  readonly acceptedBy: 'user' | 'auto' | null
   /** Counts shown in the card footer and used by tests. */
   readonly counts: {
     readonly evidence: number
@@ -168,6 +192,8 @@ export function emptySnapshot(): MissionSnapshot {
     history: [],
     canClose: false,
     uncovered: [],
+    plan: null,
+    acceptedBy: null,
     counts: { evidence: 0, measured: 0, self: 0, stale: 0 },
   }
 }
@@ -206,6 +232,8 @@ export function parseSnapshot(text: string): MissionSnapshot | null {
       ...record,
       canClose: record.canClose === true,
       uncovered: Array.isArray(record.uncovered) ? record.uncovered : acceptance.filter((item) => !item.covered).map((item) => item.id),
+      plan: record.plan ?? null,
+      acceptedBy: record.acceptedBy === 'user' || record.acceptedBy === 'auto' ? record.acceptedBy : null,
       counts: {
         evidence: typeof counts.evidence === 'number' ? counts.evidence : 0,
         measured: typeof counts.measured === 'number' ? counts.measured : 0,
@@ -243,6 +271,13 @@ export function formatCard(snapshot: MissionSnapshot): string {
   lines.push(`任务 ${snapshot.id}`)
   lines.push(`状态  ${outcomeLabel(snapshot)}${snapshot.closed && snapshot.summary !== null ? ` — ${snapshot.summary}` : ''}`)
   lines.push(`目标  ${snapshot.goal}`)
+  if (snapshot.plan !== null) {
+    const planLabel = snapshot.plan.status === 'approved' ? '已批准' : snapshot.plan.status === 'rejected' ? '已驳回' : snapshot.plan.status === 'pending' ? '待批准（/deck approve）' : '已记录'
+    lines.push(`计划  #${snapshot.plan.planId} · ${planLabel} · ${snapshot.plan.steps.length} 步`)
+  }
+  if (snapshot.closed && snapshot.acceptedBy !== null) {
+    lines.push(`接受  ${snapshot.acceptedBy === 'user' ? '用户确认' : '自动'}`)
+  }
   lines.push('')
   lines.push(`验收  ${snapshot.acceptance.filter((item) => item.covered).length}/${snapshot.acceptance.length}`)
   for (const item of snapshot.acceptance) {
@@ -289,6 +324,8 @@ export function formatMarkdown(snapshot: MissionSnapshot): string {
   out.push(`**状态**：${outcomeLabel(snapshot)}`)
   out.push('')
   out.push(`**目标**：${snapshot.goal}`)
+  if (snapshot.plan !== null) out.push(`**计划**：#${snapshot.plan.planId}（${snapshot.plan.status}，${snapshot.plan.steps.length} 步）`)
+  if (snapshot.closed && snapshot.acceptedBy !== null) out.push(`**接受**：${snapshot.acceptedBy === 'user' ? '用户确认' : '自动'}`)
   out.push('')
   out.push('## 验收')
   out.push('')

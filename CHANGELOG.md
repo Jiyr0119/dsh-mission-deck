@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.4.0 — 2026-12-22
+
+### Added
+
+- `mission_plan(steps, basis)`: submit an ordered plan for the open mission. `basis` must quote the goal verbatim. A plan can be revised while pending or rejected; an approved plan is locked.
+- **Plan gate** (`gate: user`, default `off`): `mission_evidence` and `mission_close(delivered)` refuse with `PLAN_NOT_APPROVED` until the user approves the plan. `/deck approve [planId]` / `/deck reject [planId]` are user-only command actions; no tool can approve its own plan. `/deck plan` shows the current plan.
+- **Human acceptance** (`acceptance: user`, default `auto`): `mission_close(delivered)` asks the user through the DSH `userQuestions` service with a fixed option; only that exact option records `delivered`. Refusals are explicit: `ACCEPTANCE_REJECTED`, `ACCEPTANCE_CANCELLED`, `ACCEPTANCE_UNAVAILABLE`, `STATE_CHANGED` (the card moved while waiting). The card records `acceptedBy: user` and the accepted evidence digest.
+- Snapshot carries `plan` (status `pending` / `recorded` / `approved` / `rejected`) and `acceptedBy`; the chat card shows the plan row and who accepted delivery. `formatCard` / `formatMarkdown` / `/deck export` include both.
+- `/deck` usage covers `plan`, `approve`, `reject`.
+
+### Changed
+
+- The standing nudge mentions `mission_plan` and the acceptance step.
+- Roadmap: v0.5 is memory / cross-session resume.
+
 ## 0.3.0 — 2026-12-22
 
 ### Added

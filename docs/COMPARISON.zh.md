@@ -37,8 +37,9 @@
 
 已在 0.2.1 采纳：**稳定错误码 + next action**（`[mission:<CODE>] … next: …`，如 `UNMET_ACCEPTANCE` 带缺口 id）与 **tip 提交校验**（`git rev-parse --verify <tip>^{commit}`，归一化为完整 sha；非提交用 `TIP_NOT_COMMIT` 拒绝）。
 
+0.4 继续采纳：**人类接受**（`userQuestions` 固定选项，工具参数无法伪造）。
+
 下一步仍值得借：
-3. **`delivered` 的人类接受**：用户要求审批时，走 `userQuestions` 的固定选项（Tower 的做法）。
 4. **shape 注册表**：如果以后有 `build` / `survey` / `artifact` 这类任务类型，让状态机按类型声明，而不是到处 `if (kind === …)`。
 
 刻意不借：worktree、合并门禁、评审轮次、23 个工具、会话接管。那些是 Tower 的地盘；照抄就是轻插件变重的开始。

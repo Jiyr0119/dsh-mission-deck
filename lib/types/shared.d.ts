@@ -32,7 +32,7 @@ export declare const EVIDENCE_KINDS: readonly ["test", "file", "commit", "review
 /** How a mission was closed. `delivered` is only accepted when every criterion is covered. */
 export declare const OUTCOMES: readonly ["delivered", "partial", "abandoned"];
 /** Tools whose result the chat card replaces. */
-export declare const CARD_TOOL_NAMES: readonly ["mission_start", "mission_evidence", "mission_status", "mission_close"];
+export declare const CARD_TOOL_NAMES: readonly ["mission_start", "mission_evidence", "mission_status", "mission_close", "mission_plan"];
 /** One accepted evidence kind. */
 export type EvidenceKind = (typeof EVIDENCE_KINDS)[number];
 /** How a mission ended. */
@@ -70,6 +70,24 @@ export interface EvidenceView {
     readonly stale: boolean;
     /** ISO-8601 time the record was written. */
     readonly at: string;
+}
+/** One step of an optional plan. */
+export interface PlanStepView {
+    /** Stable id inside the plan (`s1`, `s2`, ...). */
+    readonly id: string;
+    /** What this step produces. */
+    readonly text: string;
+}
+/** Optional plan for an open mission. */
+export interface PlanView {
+    /** Incrementing plan number inside the mission. */
+    readonly planId: number;
+    /** Steps in order. */
+    readonly steps: readonly PlanStepView[];
+    /** The part of the goal this plan serves, quoted from the user's words. */
+    readonly basis: string;
+    /** pending = waiting for the user; approved = unlocked; recorded = gate is off. */
+    readonly status: 'pending' | 'approved' | 'rejected' | 'recorded';
 }
 /** One past mission, as listed in the card's history footer. */
 export interface MissionSummary {
@@ -122,6 +140,10 @@ export interface MissionSnapshot {
     readonly canClose: boolean;
     /** Acceptance ids still lacking fresh measured evidence. */
     readonly uncovered: readonly number[];
+    /** Current plan, or null when none was submitted. */
+    readonly plan: PlanView | null;
+    /** Who accepted a delivered close: user or auto; null while open. */
+    readonly acceptedBy: 'user' | 'auto' | null;
     /** Counts shown in the card footer and used by tests. */
     readonly counts: {
         readonly evidence: number;

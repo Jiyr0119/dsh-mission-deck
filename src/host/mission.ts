@@ -63,6 +63,32 @@ export interface MissionState {
   readonly outcome: MissionOutcome | null
   /** Closing summary, or null. */
   readonly summary: string | null
+  /** Optional plan for this mission, or null. */
+  readonly plan: PlanState | null
+  /** Who accepted a delivered close, or null. */
+  readonly acceptedBy: 'user' | 'auto' | null
+}
+
+/** One plan step. */
+export interface PlanStepState {
+  /** Step id inside the plan. */
+  readonly id: string
+  /** What the step produces. */
+  readonly text: string
+}
+
+/** One submitted plan. */
+export interface PlanState {
+  /** Plan number inside the mission. */
+  readonly planId: number
+  /** Steps in order. */
+  readonly steps: readonly PlanStepState[]
+  /** Quoted basis from the user's goal. */
+  readonly basis: string
+  /** pending = waiting for the user; recorded = gate off; approved / rejected. */
+  readonly status: 'pending' | 'recorded' | 'approved' | 'rejected'
+  /** ISO-8601 submission time. */
+  readonly submittedAt: string
 }
 
 /** A short git-style sha. */
@@ -102,6 +128,8 @@ interface MissionBuilder {
   closedAt: string | null
   outcome: MissionOutcome | null
   summary: string | null
+  plan: PlanState | null
+  acceptedBy: 'user' | 'auto' | null
 }
 
 /**
@@ -132,6 +160,8 @@ export function replayAll(events: readonly JournalEvent[]): MissionState[] {
         closedAt: null,
         outcome: null,
         summary: null,
+        plan: null,
+        acceptedBy: null,
       }
       byId.set(builder.id, builder)
       latestOpen = builder
@@ -176,6 +206,40 @@ export function replayAll(events: readonly JournalEvent[]): MissionState[] {
       continue
     }
 
+    if (event.kind === 'mission/plan') {
+      if (target.closed) continue
+      if (target.plan?.status === 'approved') continue
+      const planId = event.planId
+      const stepsRaw = event.steps
+      if (typeof planId !== 'number' || !Number.isInteger(planId) || !Array.isArray(stepsRaw)) continue
+      const steps: PlanStepState[] = []
+      for (const item of stepsRaw) {
+        if (typeof item !== 'object' || item === null) continue
+        const step = item as Record<string, unknown>
+        if (typeof step.id !== 'string' || typeof step.text !== 'string') continue
+        steps.push({ id: step.id, text: step.text })
+      }
+      if (steps.length === 0 || typeof event.basis !== 'string') continue
+      target.plan = {
+        planId,
+        steps,
+        basis: event.basis,
+        status: event.recorded === true ? 'recorded' : 'pending',
+        submittedAt: event.at,
+      }
+      target.updatedAt = event.at
+      continue
+    }
+
+    if (event.kind === 'mission/plan-approved' || event.kind === 'mission/plan-rejected') {
+      if (target.closed) continue
+      const plan = target.plan
+      if (plan === null || plan.status !== 'pending' || plan.planId !== event.planId) continue
+      target.plan = { ...plan, status: event.kind === 'mission/plan-approved' ? 'approved' : 'rejected' }
+      target.updatedAt = event.at
+      continue
+    }
+
     if (event.kind === 'mission/closed') {
       if (target.closed) continue
       target.closed = true
@@ -184,6 +248,8 @@ export function replayAll(events: readonly JournalEvent[]): MissionState[] {
       const outcome = event.outcome
       target.outcome = typeof outcome === 'string' && OUTCOMES.includes(outcome) ? (outcome as MissionOutcome) : 'partial'
       target.summary = typeof event.summary === 'string' && event.summary.trim() !== '' ? event.summary.trim() : null
+      const acceptedBy = event.acceptedBy
+      target.acceptedBy = acceptedBy === 'user' || acceptedBy === 'auto' ? acceptedBy : null
       if (latestOpen === target) latestOpen = null
     }
   }
@@ -307,6 +373,8 @@ export function snapshotOf(states: readonly MissionState[], head: string | null,
       history: [],
       canClose: false,
       uncovered: [],
+      plan: null,
+      acceptedBy: null,
       counts: { evidence: 0, measured: 0, self: 0, stale: 0 },
     }
   }
@@ -332,6 +400,13 @@ export function snapshotOf(states: readonly MissionState[], head: string | null,
     history,
     canClose: !chosen.closed && fields.acceptance.length > 0 && fields.acceptance.every((item) => item.covered),
     uncovered: fields.acceptance.filter((item) => !item.covered).map((item) => item.id),
+    plan: chosen.plan === null ? null : {
+      planId: chosen.plan.planId,
+      steps: chosen.plan.steps,
+      basis: chosen.plan.basis,
+      status: chosen.plan.status,
+    },
+    acceptedBy: chosen.closed ? chosen.acceptedBy : null,
     counts: fields.counts,
   }
 }
