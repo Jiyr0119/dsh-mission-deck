@@ -144,6 +144,8 @@ export interface MissionSnapshot {
     readonly plan: PlanView | null;
     /** Who accepted a delivered close: user or auto; null while open. */
     readonly acceptedBy: 'user' | 'auto' | null;
+    /** Mission id this mission was resumed from, or null. */
+    readonly resumedFrom: string | null;
     /** Counts shown in the card footer and used by tests. */
     readonly counts: {
         readonly evidence: number;
@@ -152,6 +154,12 @@ export interface MissionSnapshot {
         readonly stale: number;
     };
 }
+/**
+ * Allocate a mission id.
+ * @param at - millisecond clock used in the readable prefix.
+ * @returns `m-<clock36>-<2 random chars>`.
+ */
+export declare function newMissionId(at?: number): string;
 /** A snapshot of an empty conversation: no mission was ever started here. */
 export declare function emptySnapshot(): MissionSnapshot;
 /** The JSON string a tool returns; the card parses the same text. */

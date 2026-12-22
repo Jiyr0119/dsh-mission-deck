@@ -29,13 +29,13 @@ or paste this repository in **Plugins → Add plugin**, then restart DSH.
 
 | Tool | What it does |
 |---|---|
-| `mission_start(goal, acceptance[])` | Opens a mission and freezes 1–12 criteria; one open mission per conversation |
+| `mission_start(goal, acceptance[], resumeFrom?)` | Opens a mission and freezes 1–12 criteria; pass `resumeFrom` (id or `last`) to resume an archived card |
 | `mission_plan(steps, basis)` | Submits a plan (steps + a basis quoted from the goal); with `gate: user` it waits for `/deck approve` |
 | `mission_evidence(kind, ref, tip?, note?, acceptance?)` | Records one receipt; `note` is never proof; a `tip` must be a real commit in the repository (verified) and goes stale when HEAD moves |
 | `mission_status()` | Returns the card as JSON, rendered as a card in chat |
 | `mission_close(outcome, summary?)` | Closes the mission; `delivered` requires full fresh coverage (and user acceptance with `acceptance: user`) |
 
-Commands: `/deck status`, `/deck list`, `/deck export`, `/deck plan`; `/deck approve [planId]` and `/deck reject [planId]` decide a pending plan; `/deck help` explains. Starting a mission is a tool call, not a command: say what you want delivered and the model (following the standing nudge) calls `mission_start`; if it does not, ask it to open a Mission Deck task.
+Commands: `/deck status`, `/deck list`, `/deck export`, `/deck plan`; `/deck approve [planId]` and `/deck reject [planId]` decide a pending plan; `/deck cards` lists the archive and `/deck resume [id|last]` resumes one; `/deck help` explains. Starting a mission is a tool call, not a command: say what you want delivered and the model (following the standing nudge) calls `mission_start`; if it does not, ask it to open a Mission Deck task.
 
 ## Why the model actually uses it
 
@@ -74,6 +74,12 @@ Below the mission card the sidebar panel shows a **read-only** aggregate:
 
 Nothing is imported from those plugins: only files and services are read, and any missing one returns `null`, leaving the card untouched.
 
+## Cross-session archive and resume (v0.5)
+
+- Closing a mission writes `<journal dir>/cards/<missionId>.md` (Markdown card) and prepends to `cards/index.json` (at most 100 rows, mode `0600`, atomic write); an archive failure is logged and never fails the close.
+- `/deck cards` lists the archive; `/deck resume [id|last]` resumes a card into a new conversation: goal and acceptance criteria are copied verbatim, `resumedFrom` records the origin, and **evidence starts fresh** (old receipts never cross sessions); `last` prefers a card from the same working directory.
+- Model-side equivalent: `mission_start({ resumeFrom: 'm-…' | 'last' })`.
+
 ## What if the model does not call the tools?
 
 The plugin does not force tool calls. Two things make it likely: a ~190-character standing instruction, and a card that stays visibly empty when evidence is missing. An empty card is itself a signal; `/deck status` always answers.
@@ -83,8 +89,9 @@ The plugin does not force tool calls. Two things make it likely: a ~190-characte
 - v0.1: three tools, `/deck status`, in-chat card;
 - **v0.2 (current)**: `mission_close`, mission history, `/deck list` + `/deck export`, right-sidebar Missions panel, system-prompt nudge;
 - **v0.3**: read-only team snapshot — context budget, swarm board, tower missions;
-- **v0.4 (current)**: `mission_plan` + `gate: user` user approval (`/deck approve`/`reject`) + `acceptance: user` human acceptance through `userQuestions`;
-- v0.5: export the mission card to memory / resume across conversations.
+- **v0.4**: `mission_plan` + `gate: user` user approval (`/deck approve`/`reject`) + `acceptance: user` human acceptance through `userQuestions`;
+- **v0.5 (current)**: cross-session archive (`cards/`) + `/deck cards` / `/deck resume` + `mission_start({resumeFrom})`;
+- optional next: write-back to a memory plugin, v0.6 reviewer subagent.
 
 ## How it relates to Tower
 

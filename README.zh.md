@@ -29,12 +29,12 @@ dsh plugin --profile desktop add @jiyr0119/dsh-mission-deck
 
 | 工具 | 作用 |
 |---|---|
-| `mission_start(goal, acceptance[])` | 开任务，冻结 1–12 条验收标准；同一会话同时只有一个进行中的任务 |
+| `mission_start(goal, acceptance[], resumeFrom?)` | 开任务，冻结 1–12 条验收标准；传 `resumeFrom`（任务 id 或 `last`）可续接已归档任务卡 |
 | `mission_evidence(kind, ref, tip?, note?, acceptance?)` | 记一条证据；`note` 只算自述；带 commit `tip` 时随 HEAD 变化标 stale |
 | `mission_status()` | 读回任务卡（JSON，聊天里渲染成卡片，面板用同一份数据） |
 | `mission_close(outcome, summary?)` | 关闭任务；`delivered` 需全部覆盖，否则报错让你改用 `partial` / `abandoned` |
 
-命令：`/deck status` 打印文本卡片，`/deck list` 列出历史任务，`/deck export` 导出 Markdown，`/deck plan` 看计划，`/deck approve [planId]` / `/deck reject [planId]` 由你拍板待批准的计划，`/deck help` 看说明。**开始任务不用命令**：直接说要交付什么，模型（按常驻提示）会调 `mission_start`；如果它没调，直接说「用任务舱开一个任务」即可。
+命令：`/deck status` 打印文本卡片，`/deck list` 列出历史任务，`/deck export` 导出 Markdown，`/deck plan` 看计划，`/deck approve [planId]` / `/deck reject [planId]` 由你拍板待批准的计划，`/deck cards` 列出归档卡，`/deck resume [id|last]` 续接归档卡，`/deck help` 看说明。**开始任务不用命令**：直接说要交付什么，模型（按常驻提示）会调 `mission_start`；如果它没调，直接说「用任务舱开一个任务」即可。
 
 ## 面板里的团队快照（v0.3）
 
@@ -80,6 +80,12 @@ dsh plugin --profile desktop add @jiyr0119/dsh-mission-deck
 | 任务日志 | `<DSH_HOME>/mission-deck/<会话 id>-<hash>.jsonl`（默认 `~/.dsh/mission-deck/`）；可用配置 `dataDir` 覆盖 |
 | 权限 | 目录 `0700`、文件 `0600` |
 
+## 跨会话归档与续接（v0.5）
+
+- 任务关闭时写入 `<journal 目录>/cards/<任务id>.md`（Markdown 任务卡）和 `cards/index.json`（最多 100 条，`0600`，原子写）；写失败只记日志，不影响关闭。
+- `/deck cards` 列归档；`/deck resume [id|last]` 在新会话里续接：目标 + 验收标准照搬，`resumedFrom` 记来源，**证据从零开始**（旧回执不跨会话迁移）；`last` 优先同工作目录的卡。
+- 模型侧等价入口：`mission_start({ resumeFrom: 'm-…' | 'last' })`。
+
 ## 模型不调用怎么办
 
 插件不强制工具调用。它做了两件事把概率压低：约 190 字的常驻系统提示，以及一张摆在会话里的卡——漏记就露出来。模型仍然不调，卡就是空的；空卡本身就是信号，`/deck status` 随时可查。
@@ -89,8 +95,9 @@ dsh plugin --profile desktop add @jiyr0119/dsh-mission-deck
 - v0.1：三个工具 + `/deck status` + 聊天内卡片；
 - **v0.2（当前）**：`mission_close` + 多任务历史 + `/deck list/export` + 右侧栏「任务」面板 + 系统提示 nudge；
 - **v0.3**：只读「团队快照」——上下文预算、本会话蜂群、本仓库 Tower 任务；
-- **v0.4（当前）**：`mission_plan` 计划提交 + `gate: user` 用户批准（`/deck approve`/`reject`）+ `acceptance: user` 人类接受（`userQuestions` 固定选项）；
-- v0.5：任务卡导出到记忆 / 跨会话续接。
+- **v0.4**：`mission_plan` 计划提交 + `gate: user` 用户批准（`/deck approve`/`reject`）+ `acceptance: user` 人类接受（`userQuestions` 固定选项）；
+- **v0.5（当前）**：跨会话卡片归档（`cards/`）+ `/deck cards` / `/deck resume` + `mission_start({resumeFrom})`；
+- 之后可选：记忆插件写回、v0.6 审计者子 agent。
 
 ## 和 Tower 的区别
 

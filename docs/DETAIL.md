@@ -84,6 +84,13 @@ session id / working directory:
 - Failure codes: `ACCEPTANCE_UNAVAILABLE` (no userQuestions service), `ACCEPTANCE_CANCELLED` (question cancelled), `ACCEPTANCE_REJECTED` (the other option or custom text). `partial` / `abandoned` never prompt.
 - Default `auto`: no prompt, `acceptedBy: auto`.
 
+## Cross-session archive and resume (v0.5)
+
+- Closing a mission (any outcome) writes `cards/<missionId>.md` (the `formatMarkdown` output) beside the journal and updates `cards/index.json` (at most 100 rows, newest first, atomic write, `0700`/`0600`); a failure only logs a warning and never fails the close.
+- `/deck cards` lists the archive; `/deck resume [<id>|last]` creates a new mission in the current conversation: goal and acceptance criteria copied verbatim, `resumedFrom` records the origin, and **evidence starts fresh** (old receipts do not migrate); `last` prefers a card from the same working directory.
+- Model entry: `mission_start({ resumeFrom: '<id>' | 'last' })`; an unknown card is refused with `CARD_NOT_FOUND`.
+- Snapshot, chat card, text card and Markdown export all show `resumedFrom` (the card renders a "resumed from" row).
+
 ## System prompt
 
 `ctx.systemPrompt.section({ name: 'mission-deck:usage', order: 16000 })`, about 190 characters, once per session: freeze acceptance before a multi-step task, record evidence as work lands, check `mission_status` before claiming completion, close with `mission_close` (delivered needs full coverage, otherwise partial/abandoned). A question answerable in one line needs no mission.
@@ -97,6 +104,9 @@ session id / working directory:
 - In-process per-file serialization covers read-check-append, so two open missions or duplicate evidence ids cannot be created by racing calls.
 
 ## Known limits
+
+- Resume copies only the goal and acceptance criteria; evidence, plan and history start over. Cards are addressed by mission id, not searched by keyword;
+- The archive keeps the newest 100 index rows; Markdown card files are not pruned automatically;
 
 - The team snapshot is display-only and never feeds the `delivered` decision; swarm member running/waiting comes from the board's own `state`, not live activity;
 - The context budget depends on dsh-context's `contextTimeline`; a cold (not live) session hides the line;

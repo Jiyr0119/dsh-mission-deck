@@ -123,11 +123,22 @@ const exported = await deck.handler({ agent: { id: sessionId }, rawInput: 'expor
 assert.match(exported.text, /^# 任务 /u)
 assert.match(exported.text, /## 验收/u)
 
+const archived = await deck.handler({ agent: { id: sessionId }, rawInput: 'cards' })
+assert.match(archived.text, /已交付/u)
+
+// close the second mission, then resume the newest card into the same conversation
+await call('mission_close', { outcome: 'abandoned', summary: 'smoke done' })
+const resumedText = await deck.handler({ agent: { id: sessionId }, rawInput: 'resume last' })
+assert.match(resumedText.text, /续接为/u)
+const resumed = await call('mission_status')
+assert.equal(resumed.snapshot.evidence.length, 0)
+assert.equal(typeof resumed.snapshot.resumedFrom, 'string')
+
 // the panel channel: built service answers the same snapshot as the tools
 const service = ctx.get('jiyr0119MissionDeck')
 assert.equal(typeof service?.snapshot, 'function')
 const fromService = JSON.parse(await service.snapshot(sessionId, new AbortController().signal))
-assert.equal(fromService.id, next.snapshot.id)
+assert.equal(fromService.id, resumed.snapshot.id)
 
 // the adapter channel: shape is stable and every adapter degrades to null
 const team = JSON.parse(await service.team(sessionId, new AbortController().signal))
@@ -136,4 +147,4 @@ assert.equal(typeof team.readAt, 'string')
 for (const key of ['swarm', 'tower', 'context']) assert.ok(key in team)
 
 await rm(dir, { recursive: true, force: true })
-console.log('smoke ok: 5 tools + /deck + system-prompt nudge + snapshot/team services; start → plan → evidence → close → next mission verified')
+console.log('smoke ok: 5 tools + /deck (approve/reject/cards/resume) + archive + snapshot/team services verified')

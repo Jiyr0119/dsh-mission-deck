@@ -67,6 +67,8 @@ export interface MissionState {
   readonly plan: PlanState | null
   /** Who accepted a delivered close, or null. */
   readonly acceptedBy: 'user' | 'auto' | null
+  /** Mission id this mission was resumed from, or null. */
+  readonly resumedFrom: string | null
 }
 
 /** One plan step. */
@@ -130,6 +132,7 @@ interface MissionBuilder {
   summary: string | null
   plan: PlanState | null
   acceptedBy: 'user' | 'auto' | null
+  resumedFrom: string | null
 }
 
 /**
@@ -162,6 +165,7 @@ export function replayAll(events: readonly JournalEvent[]): MissionState[] {
         summary: null,
         plan: null,
         acceptedBy: null,
+        resumedFrom: typeof event.resumedFrom === 'string' && event.resumedFrom.trim() !== '' ? event.resumedFrom : null,
       }
       byId.set(builder.id, builder)
       latestOpen = builder
@@ -375,6 +379,7 @@ export function snapshotOf(states: readonly MissionState[], head: string | null,
       uncovered: [],
       plan: null,
       acceptedBy: null,
+      resumedFrom: null,
       counts: { evidence: 0, measured: 0, self: 0, stale: 0 },
     }
   }
@@ -400,6 +405,7 @@ export function snapshotOf(states: readonly MissionState[], head: string | null,
     history,
     canClose: !chosen.closed && fields.acceptance.length > 0 && fields.acceptance.every((item) => item.covered),
     uncovered: fields.acceptance.filter((item) => !item.covered).map((item) => item.id),
+    resumedFrom: chosen.resumedFrom,
     plan: chosen.plan === null ? null : {
       planId: chosen.plan.planId,
       steps: chosen.plan.steps,

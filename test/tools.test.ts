@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { MissionStore } from '../src/host/store'
 import { createTools, type AcceptanceQuestion, type MissionTool, type MissionToolsOptions } from '../src/host/tools'
 import { parseSnapshot, type MissionSnapshot } from '../src/shared'
+import { readCards } from '../src/host/archive'
 
 const dirs: string[] = []
 let store: MissionStore
@@ -308,5 +309,34 @@ describe('human acceptance (acceptance: user)', () => {
     expect(snapshot.outcome).toBe('partial')
     expect(snapshot.acceptedBy).toBeNull()
     expect(asked).toBe(0)
+  })
+})
+
+
+describe('archive and resume', () => {
+  it('archives on close and resumes into a new conversation with fresh evidence', async () => {
+    await run('mission_start', { goal: '把搜索延迟降到 200ms 内', acceptance: ['p95 < 200ms', '测试全绿'] })
+    await run('mission_evidence', { kind: 'test', ref: 'run_1', tip: 'aaaaaaa', acceptance: [1] })
+    const closed = await run('mission_close', { outcome: 'partial', summary: '一条没做完' })
+    expect(closed.closed).toBe(true)
+
+    const cards = await readCards(store)
+    expect(cards).toHaveLength(1)
+    expect(cards[0]?.id).toBe(closed.id)
+    expect(cards[0]?.outcome).toBe('partial')
+    expect(cards[0]?.acceptance).toEqual(['p95 < 200ms', '测试全绿'])
+
+    const text = await tool('mission_start').execute({ resumeFrom: 'last' }, { agent: { id: 'session-resume' } })
+    const resumed = parseSnapshot(text)
+    expect(resumed).not.toBeNull()
+    expect(resumed?.id).not.toBe(closed.id)
+    expect(resumed?.goal).toBe('把搜索延迟降到 200ms 内')
+    expect(resumed?.acceptance.map((item) => item.text)).toEqual(['p95 < 200ms', '测试全绿'])
+    expect(resumed?.resumedFrom).toBe(closed.id)
+    expect(resumed?.evidence).toHaveLength(0)
+  })
+
+  it('refuses an unknown archive reference', async () => {
+    await expect(run('mission_start', { resumeFrom: 'm-ghost' })).rejects.toThrow(/CARD_NOT_FOUND/u)
   })
 })

@@ -57,6 +57,8 @@ export interface MissionState {
     readonly plan: PlanState | null;
     /** Who accepted a delivered close, or null. */
     readonly acceptedBy: 'user' | 'auto' | null;
+    /** Mission id this mission was resumed from, or null. */
+    readonly resumedFrom: string | null;
 }
 /** One plan step. */
 export interface PlanStepState {

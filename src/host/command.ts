@@ -10,9 +10,10 @@
  *
  * @module @jiyr0119/dsh-mission-deck/host/command
  */
-import { formatCard, formatMarkdown, outcomeLabel } from '../shared'
+import { formatCard, formatMarkdown, newMissionId, outcomeLabel } from '../shared'
 import { replayAll, snapshotOf, type MissionState } from './mission'
 import { headOf } from './tools'
+import { findCard, readCards } from './archive'
 import type { MissionStore } from './store'
 
 /** The two outcomes a command handler may return. */
@@ -38,6 +39,8 @@ const USAGE = [
   '  /deck plan              查看待批准 / 已批准的计划',
   '  /deck approve [planId]  批准待批准的计划（计划门禁开启时）',
   '  /deck reject [planId]   驳回待批准的计划',
+  '  /deck cards             列出已归档的任务卡（跨会话）',
+  '  /deck resume [<id>|last] 把一张已归档任务卡续接到本会话（目标与验收照搬，证据从头开始）',
   '  /deck help              显示这段说明',
   '',
   '开始任务不用命令：直接在对话里说你要交付什么，模型会调用 mission_start 冻结目标与验收标准；',
@@ -76,7 +79,7 @@ export function createDeckCommand(store: MissionStore): DeckCommand {
   return {
     name: 'deck',
     description: 'Show this conversation\'s mission card; approve or reject a pending plan',
-    input: { hint: 'status | list | export | plan | approve [planId] | reject [planId] | help' },
+    input: { hint: 'status | list | export | plan | approve [planId] | reject [planId] | cards | resume [id|last] | help' },
     async handler(invocation): Promise<CommandResult> {
       const sessionId = invocation.agent?.id
       if (typeof sessionId !== 'string' || sessionId === '') {
@@ -94,6 +97,44 @@ export function createDeckCommand(store: MissionStore): DeckCommand {
         if (request === 'export') return { kind: 'success', text: formatMarkdown(snapshot) }
         if (request === 'list') return { kind: 'success', text: formatList(states, head) }
         return { kind: 'success', text: formatCard(snapshot) }
+      }
+
+      if (request === 'cards') {
+        const cards = await readCards(store)
+        if (cards.length === 0) return { kind: 'success', text: '还没有归档的任务卡。任务关闭后会自动归档到 cards/index.json。' }
+        const lines = ['已归档的任务卡（新 → 旧）：']
+        for (const card of cards.slice(0, 20)) {
+          const state = card.outcome === 'delivered' ? '已交付' : card.outcome === 'partial' ? '部分交付' : card.outcome === 'abandoned' ? '已放弃' : (card.outcome ?? '关闭')
+          lines.push(`  ${card.id}  ${state}  ${card.covered}/${card.total}  ${card.goal}`)
+        }
+        return { kind: 'success', text: lines.join('\n') }
+      }
+
+      if (request === 'resume' || request.startsWith('resume ')) {
+        const { events } = await store.read(sessionId)
+        const open = openOf(replayAll(events))
+        if (open !== undefined) {
+          return { kind: 'error', text: `当前会话还有进行中的任务 ${open.id}；先关闭它再续接。` }
+        }
+        const ref = request.slice('resume'.length).trim() || 'last'
+        const card = await findCard(store, ref, process.cwd())
+        if (card === null) {
+          return { kind: 'error', text: `没有找到任务卡「${ref}」。用 /deck cards 查看已归档的任务。` }
+        }
+        const id = newMissionId()
+        await store.append(sessionId, {
+          v: 1,
+          at: new Date().toISOString(),
+          kind: 'mission/started',
+          missionId: id,
+          goal: card.goal,
+          acceptance: card.acceptance,
+          resumedFrom: card.id,
+        })
+        return {
+          kind: 'success',
+          text: `已从 ${card.id} 续接为 ${id}。\n目标：${card.goal}\n验收 ${card.acceptance.length} 条已冻结；证据从零开始（旧证据不随卡迁移）。模型调用 mission_status 会看到这张新卡。`,
+        }
       }
 
       if (request === 'plan' || request.startsWith('plan ')) {

@@ -16,6 +16,7 @@ const snapshot: MissionSnapshot = {
   uncovered: [2, 3],
   plan: null,
   acceptedBy: null,
+  resumedFrom: null,
   createdAt: '2026-12-18T00:00:00.000Z',
   updatedAt: '2026-12-18T00:00:01.000Z',
   acceptance: [

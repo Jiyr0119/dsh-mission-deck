@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.5.0 — 2026-12-22
+
+### Added
+
+- **Cross-session card archive**: closing a mission writes `<journal dir>/cards/<missionId>.md` (Markdown card) and prepends a bounded newest-first row to `cards/index.json` (100 cards, modes `0700`/`0600`, atomic `tmp + rename`). Archive failures are logged and never fail the close; the journal remains the source of truth.
+- `/deck cards`: list archived cards (id, outcome, covered/total, goal).
+- `/deck resume [<id>|last]`: resume an archived card into the current conversation. The goal and acceptance criteria are copied verbatim, `resumedFrom` records the origin, and evidence starts fresh — old receipts never migrate into a new session.
+- `mission_start` accepts `resumeFrom` (mission id or `last`) instead of `goal` + `acceptance`; `last` prefers a card from the same working directory.
+- Snapshot / chat card / text card / Markdown export show `resumedFrom`; the card renders a "续接自" row.
+
+### Changed
+
+- `mission_start` schema now requires either `goal`+`acceptance` or `resumeFrom` (validated at call time; `CARD_NOT_FOUND` when the archive has no such card).
+- Roadmap: v0.5 lands the memory/resume step; the plan gate and human acceptance shipped in v0.4.
+
 ## 0.4.0 — 2026-12-22
 
 ### Added

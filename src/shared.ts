@@ -165,6 +165,8 @@ export interface MissionSnapshot {
   readonly plan: PlanView | null
   /** Who accepted a delivered close: user or auto; null while open. */
   readonly acceptedBy: 'user' | 'auto' | null
+  /** Mission id this mission was resumed from, or null. */
+  readonly resumedFrom: string | null
   /** Counts shown in the card footer and used by tests. */
   readonly counts: {
     readonly evidence: number
@@ -172,6 +174,15 @@ export interface MissionSnapshot {
     readonly self: number
     readonly stale: number
   }
+}
+
+/**
+ * Allocate a mission id.
+ * @param at - millisecond clock used in the readable prefix.
+ * @returns `m-<clock36>-<2 random chars>`.
+ */
+export function newMissionId(at: number = Date.now()): string {
+  return `m-${at.toString(36)}-${Math.floor(Math.random() * 1296).toString(36).padStart(2, '0')}`
 }
 
 /** A snapshot of an empty conversation: no mission was ever started here. */
@@ -194,6 +205,7 @@ export function emptySnapshot(): MissionSnapshot {
     uncovered: [],
     plan: null,
     acceptedBy: null,
+    resumedFrom: null,
     counts: { evidence: 0, measured: 0, self: 0, stale: 0 },
   }
 }
@@ -234,6 +246,7 @@ export function parseSnapshot(text: string): MissionSnapshot | null {
       uncovered: Array.isArray(record.uncovered) ? record.uncovered : acceptance.filter((item) => !item.covered).map((item) => item.id),
       plan: record.plan ?? null,
       acceptedBy: record.acceptedBy === 'user' || record.acceptedBy === 'auto' ? record.acceptedBy : null,
+      resumedFrom: typeof record.resumedFrom === 'string' ? record.resumedFrom : null,
       counts: {
         evidence: typeof counts.evidence === 'number' ? counts.evidence : 0,
         measured: typeof counts.measured === 'number' ? counts.measured : 0,
@@ -271,6 +284,9 @@ export function formatCard(snapshot: MissionSnapshot): string {
   lines.push(`任务 ${snapshot.id}`)
   lines.push(`状态  ${outcomeLabel(snapshot)}${snapshot.closed && snapshot.summary !== null ? ` — ${snapshot.summary}` : ''}`)
   lines.push(`目标  ${snapshot.goal}`)
+  if (snapshot.resumedFrom !== null) {
+    lines.push(`续接  来自 ${snapshot.resumedFrom}`)
+  }
   if (snapshot.plan !== null) {
     const planLabel = snapshot.plan.status === 'approved' ? '已批准' : snapshot.plan.status === 'rejected' ? '已驳回' : snapshot.plan.status === 'pending' ? '待批准（/deck approve）' : '已记录'
     lines.push(`计划  #${snapshot.plan.planId} · ${planLabel} · ${snapshot.plan.steps.length} 步`)
@@ -324,6 +340,7 @@ export function formatMarkdown(snapshot: MissionSnapshot): string {
   out.push(`**状态**：${outcomeLabel(snapshot)}`)
   out.push('')
   out.push(`**目标**：${snapshot.goal}`)
+  if (snapshot.resumedFrom !== null) out.push(`**续接自**：${snapshot.resumedFrom}`)
   if (snapshot.plan !== null) out.push(`**计划**：#${snapshot.plan.planId}（${snapshot.plan.status}，${snapshot.plan.steps.length} 步）`)
   if (snapshot.closed && snapshot.acceptedBy !== null) out.push(`**接受**：${snapshot.acceptedBy === 'user' ? '用户确认' : '自动'}`)
   out.push('')

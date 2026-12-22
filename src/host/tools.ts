@@ -28,6 +28,8 @@ import {
   SUMMARY_MAX,
   emptySnapshot,
   encodeSnapshot,
+  formatMarkdown,
+  newMissionId,
   type EvidenceKind,
   type MissionOutcome,
   type MissionSnapshot,
@@ -35,6 +37,7 @@ import {
 import { MissionStore } from './store'
 import { replayAll, snapshotOf, type MissionState } from './mission'
 import { readField, type ConfigField } from './config'
+import { findCard, writeCard } from './archive'
 
 /** Settings the tools read on every call. */
 export interface MissionToolsConfig {
@@ -278,9 +281,24 @@ export function createTools(
     async execute(args, exec): Promise<string> {
       const input = (args ?? {}) as Record<string, unknown>
       const sessionId = sessionOf(exec, options.sessionId)
-      const goal = textArg(input.goal, 'goal', GOAL_MAX)
-      if (!Array.isArray(input.acceptance)) fail('BAD_ARGUMENT', 'acceptance must be an array of strings', 'pass acceptance as an array of 1-12 strings')
-      const acceptance = input.acceptance.map((item) => textArg(item, 'acceptance item', 200))
+      const resumeRef = typeof input.resumeFrom === 'string' ? input.resumeFrom.trim() : ''
+      let goal: string
+      let acceptance: string[]
+      let resumedFrom: string | null = null
+      if (resumeRef !== '') {
+        const cwd = await (options.cwd?.(exec) ?? Promise.resolve(null)).catch(() => null)
+        const card = await findCard(store, resumeRef, cwd)
+        if (card === null) {
+          fail('CARD_NOT_FOUND', `no archived card matches "${resumeRef}"`, 'run /deck cards to list archived missions, or omit resumeFrom to start fresh')
+        }
+        goal = card.goal
+        acceptance = [...card.acceptance]
+        resumedFrom = card.id
+      } else {
+        goal = textArg(input.goal, 'goal', GOAL_MAX)
+        if (!Array.isArray(input.acceptance)) fail('BAD_ARGUMENT', 'acceptance must be an array of strings', 'pass acceptance as an array of 1-12 strings, or resumeFrom')
+        acceptance = input.acceptance.map((item) => textArg(item, 'acceptance item', 200))
+      }
       if (acceptance.length === 0) fail('BAD_ARGUMENT', 'acceptance needs at least one criterion', 'freeze at least one checkable criterion')
       const limit = maxAcceptance()
       if (acceptance.length > limit) {
@@ -297,10 +315,16 @@ export function createTools(
         let id = ''
         let states: MissionState[] = []
         for (let attempt = 0; attempt < 3; attempt += 1) {
-          id = `m-${at.getTime().toString(36)}-${Math.floor(Math.random() * 1296).toString(36).padStart(2, '0')}`
+          id = newMissionId(at.getTime())
           states = await readStates(sessionId)
           if (states.some((state) => state.id === id)) continue
-          await append(sessionId, { kind: 'mission/started', missionId: id, goal, acceptance })
+          await append(sessionId, {
+            kind: 'mission/started',
+            missionId: id,
+            goal,
+            acceptance,
+            ...resumedFrom === null ? {} : { resumedFrom },
+          })
           states = await readStates(sessionId)
           if (states.some((state) => state.id === id)) break
         }
@@ -598,7 +622,27 @@ export function createTools(
         ...acceptedBy === undefined ? {} : { acceptedBy },
       })
       const next = await readStates(sessionId)
-      return encodeSnapshot(snapshotOf(next, currentHead, now().toISOString()))
+      const finalSnapshot = snapshotOf(next, currentHead, now().toISOString())
+      try {
+        const cwd = await (options.cwd?.(exec) ?? Promise.resolve(null)).catch(() => null)
+        await writeCard(store, {
+          id: open.id,
+          goal: open.goal,
+          acceptance: open.acceptance,
+          outcome: finalSnapshot.outcome,
+          summary: finalSnapshot.summary,
+          closedAt: finalSnapshot.updatedAt,
+          cwd,
+          sessionId,
+          covered: finalSnapshot.acceptance.filter((item) => item.covered).length,
+          total: finalSnapshot.acceptance.length,
+          resumedFrom: open.resumedFrom,
+        }, formatMarkdown(finalSnapshot))
+      } catch (error) {
+        // Archiving is a convenience; the journal already holds the card.
+        console.warn('[mission-deck] card archive failed:', error)
+      }
+      return encodeSnapshot(finalSnapshot)
       })
     },
   }

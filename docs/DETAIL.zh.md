@@ -78,6 +78,13 @@ stale 判定：`tip` 形如 7–40 位十六进制，且与当前完整 HEAD sha
 - 失败码：`ACCEPTANCE_UNAVAILABLE`（没有 userQuestions 服务）、`ACCEPTANCE_CANCELLED`（用户取消）、`ACCEPTANCE_REJECTED`（用户选「暂不接受」或自定义）。`partial` / `abandoned` 不会弹窗。
 - 默认 `auto`：不弹窗，`acceptedBy: auto`。
 
+## 跨会话归档与续接（v0.5）
+
+- 关闭任务（任意 outcome）在 journal 同目录写 `cards/<任务id>.md`（`formatMarkdown` 的产物）并更新 `cards/index.json`（最多 100 条，新→旧，原子写，`0700`/`0600`）；失败只 `console.warn`，不影响关闭。
+- `/deck cards` 列出归档；`/deck resume [<id>|last]` 在当前会话生成新任务：目标与验收标准照搬，`resumedFrom` 记录来源，**证据从零开始**（旧回执不迁移）；`last` 优先同工作目录的卡。
+- 模型入口：`mission_start({ resumeFrom: '<id>' | 'last' })`；找不到卡用 `CARD_NOT_FOUND` 拒绝。
+- 快照/卡片/文本卡/Markdown 都显示 `resumedFrom`（卡片上一行「续接自 m-…」）。
+
 ## 系统提示
 
 `ctx.systemPrompt.section({ name: 'mission-deck:usage', order: 16000 })`，约 190 字，会话级常驻一次：多步任务先冻结验收、可验证一步就记证据、声称完成前查 `mission_status`、收尾 `mission_close`（delivered 需全覆盖，否则 partial/abandoned）。一句话能答的问题不要开任务。
@@ -91,6 +98,9 @@ stale 判定：`tip` 形如 7–40 位十六进制，且与当前完整 HEAD sha
 - 进程内按文件串行化读取-追加，避免两个 open mission 或重复 evidence id。
 
 ## 已知限制
+
+- 续接只搬「目标 + 验收标准」，证据、计划、历史全部重新开始；归档按任务 id 寻址，不按关键词搜索；
+- 归档保留最近 100 张卡的索引行，Markdown 文件不自动清理；
 
 - 团队快照只是展示，不参与「已交付」判定；swarm 成员的 running/waiting 来自 board 自身记录的 `state`，不是实时 activity；
 - 上下文预算依赖 dsh-context 的 `contextTimeline`；冷会话（非 live）读不到时隐藏；

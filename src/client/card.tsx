@@ -175,6 +175,10 @@ export function MissionCardView({ snapshot, t }: MissionCardViewProps): JSX.Elem
         </div>
       )}
 
+      {snapshot.resumedFrom !== null && (
+        <div style={{ fontSize: 10.5, color: COLORS.faint }}>{t('card.resumed')} <span style={{ fontFamily: MONO }}>{snapshot.resumedFrom}</span></div>
+      )}
+
       {snapshot.plan !== null && (
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 11.5, color: COLORS.muted }}>
           <span style={{ fontSize: 10.5, letterSpacing: '.06em', color: COLORS.faint }}>{t('card.plan')}</span>

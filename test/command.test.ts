@@ -135,3 +135,43 @@ describe('/deck plan approval', () => {
     expect(recorded.text).toContain('gate: off')
   })
 })
+
+describe('/deck cards and resume', () => {
+  it('lists archived cards and resumes one into a fresh conversation', async () => {
+    const store = await tempStore()
+    const { writeCard } = await import('../src/host/archive')
+    await writeCard(store, {
+      id: 'm-old', goal: '上次的任务', acceptance: ['one', 'two'], outcome: 'partial', summary: 'half',
+      closedAt: '2026-12-22T00:00:03.000Z', cwd: '/repo', sessionId: 's1', covered: 1, total: 2, resumedFrom: null,
+    }, '# card\n')
+    const command = createDeckCommand(store)
+
+    const listed = await command.handler({ agent: { id: 's2' }, rawInput: 'cards' })
+    expect(listed.kind).toBe('success')
+    expect(listed.text).toContain('m-old')
+    expect(listed.text).toContain('部分交付')
+    expect(listed.text).toContain('上次的任务')
+
+    const resumed = await command.handler({ agent: { id: 's2' }, rawInput: 'resume last' })
+    expect(resumed.kind).toBe('success')
+    expect(resumed.text).toContain('已从 m-old 续接为')
+    const status = await command.handler({ agent: { id: 's2' }, rawInput: 'status' })
+    expect(status.text).toContain('上次的任务')
+    expect(status.text).toContain('续接')
+    expect(status.text).toContain('验收  0/2')
+
+    const second = await command.handler({ agent: { id: 's2' }, rawInput: 'resume m-old' })
+    expect(second.kind).toBe('error')
+    expect(second.text).toContain('进行中的任务')
+  })
+
+  it('reports an empty archive and an unknown reference', async () => {
+    const store = await tempStore()
+    const command = createDeckCommand(store)
+    const empty = await command.handler({ agent: { id: 's2' }, rawInput: 'cards' })
+    expect(empty.text).toContain('还没有归档')
+    const missing = await command.handler({ agent: { id: 's2' }, rawInput: 'resume m-ghost' })
+    expect(missing.kind).toBe('error')
+    expect(missing.text).toContain('没有找到任务卡')
+  })
+})
