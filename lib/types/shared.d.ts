@@ -118,6 +118,10 @@ export interface MissionSnapshot {
     readonly evidence: readonly EvidenceView[];
     /** Closed missions before this one, oldest first. */
     readonly history: readonly MissionSummary[];
+    /** True when `mission_close(delivered)` would be accepted right now. */
+    readonly canClose: boolean;
+    /** Acceptance ids still lacking fresh measured evidence. */
+    readonly uncovered: readonly number[];
     /** Counts shown in the card footer and used by tests. */
     readonly counts: {
         readonly evidence: number;

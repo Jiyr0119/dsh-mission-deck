@@ -1,5 +1,13 @@
 # Mission Deck
 
+<!-- badges:start -->
+[![License](https://img.shields.io/github/license/Jiyr0119/dsh-mission-deck)](LICENSE)
+[![CI](https://github.com/Jiyr0119/dsh-mission-deck/actions/workflows/ci.yml/badge.svg)](https://github.com/Jiyr0119/dsh-mission-deck/actions/workflows/ci.yml)
+[![npm](https://img.shields.io/npm/v/@jiyr0119/dsh-mission-deck)](https://www.npmjs.com/package/@jiyr0119/dsh-mission-deck)
+[![npm downloads](https://img.shields.io/npm/dt/@jiyr0119/dsh-mission-deck)](https://www.npmjs.com/package/@jiyr0119/dsh-mission-deck)
+![DSH](https://img.shields.io/badge/DSH-0.3.0--rc.x-4c8dff)
+<!-- badges:end -->
+
 > A session-level mission card for DeepSeek Harness: freeze acceptance criteria up front, record one receipt per delivery, mark evidence stale when HEAD moves, and verify coverage before closing.
 
 The most expensive sentence in an agent session is "it's done". Mission Deck does not judge the work; it keeps the contract:
@@ -22,7 +30,7 @@ or paste this repository in **Plugins → Add plugin**, then restart DSH.
 | Tool | What it does |
 |---|---|
 | `mission_start(goal, acceptance[])` | Opens a mission and freezes 1–12 criteria; one open mission per conversation |
-| `mission_evidence(kind, ref, tip?, note?, acceptance?)` | Records one receipt; `note` is never proof; a sha-like `tip` can go stale |
+| `mission_evidence(kind, ref, tip?, note?, acceptance?)` | Records one receipt; `note` is never proof; a `tip` must be a real commit in the repository (verified) and goes stale when HEAD moves |
 | `mission_status()` | Returns the card as JSON, rendered as a card in chat |
 | `mission_close(outcome, summary?)` | Closes the mission; `delivered` requires full fresh coverage |
 

@@ -1,5 +1,13 @@
 # 任务舱 · Mission Deck
 
+<!-- badges:start -->
+[![License](https://img.shields.io/github/license/Jiyr0119/dsh-mission-deck)](LICENSE)
+[![CI](https://github.com/Jiyr0119/dsh-mission-deck/actions/workflows/ci.yml/badge.svg)](https://github.com/Jiyr0119/dsh-mission-deck/actions/workflows/ci.yml)
+[![npm](https://img.shields.io/npm/v/@jiyr0119/dsh-mission-deck)](https://www.npmjs.com/package/@jiyr0119/dsh-mission-deck)
+[![npm downloads](https://img.shields.io/npm/dt/@jiyr0119/dsh-mission-deck)](https://www.npmjs.com/package/@jiyr0119/dsh-mission-deck)
+![DSH](https://img.shields.io/badge/DSH-0.3.0--rc.x-4c8dff)
+<!-- badges:end -->
+
 > 会话语义级任务卡：开任务时冻结验收标准，每交一次活记一条证据，HEAD 变了自动标 stale，关闭时校验覆盖。
 
 DSH 里最贵的一句话是「做完了」。任务舱不替你判断，它只做四件事：
@@ -22,7 +30,7 @@ dsh plugin --profile desktop add @jiyr0119/dsh-mission-deck
 | 工具 | 作用 |
 |---|---|
 | `mission_start(goal, acceptance[])` | 开任务，冻结 1–12 条验收标准；同一会话同时只有一个进行中的任务 |
-| `mission_evidence(kind, ref, tip?, note?, acceptance?)` | 记一条证据；`note` 只算自述；带 `tip` 时随 HEAD 变化标 stale |
+| `mission_evidence(kind, ref, tip?, note?, acceptance?)` | 记一条证据；`note` 只算自述；带 commit `tip` 时随 HEAD 变化标 stale |
 | `mission_status()` | 读回任务卡（JSON，聊天里渲染成卡片，面板用同一份数据） |
 | `mission_close(outcome, summary?)` | 关闭任务；`delivered` 需全部覆盖，否则报错让你改用 `partial` / `abandoned` |
 

@@ -78,6 +78,17 @@ describe('DSH plugin family cross-links', () => {
     expect(readme).not.toContain('https://github.com/Jiyr0119/dsh-mission-deck) ·')
   })
 
+  it('README carries the badge block with license, npm and DSH tags', () => {
+    for (const file of ['README.zh.md', 'README.md']) {
+      const readme = read(file)
+      expect(readme).toContain('<!-- badges:start -->')
+      expect(readme).toContain('https://img.shields.io/github/license/Jiyr0119/dsh-mission-deck')
+      expect(readme).toContain('https://img.shields.io/npm/v/@jiyr0119/dsh-mission-deck')
+      expect(readme).toContain('https://img.shields.io/npm/dt/@jiyr0119/dsh-mission-deck')
+      expect(readme).toContain('https://github.com/Jiyr0119/dsh-mission-deck/actions/workflows/ci.yml/badge.svg')
+    }
+  })
+
   it('plugin detail docs carry the family links footer', () => {
     for (const file of ['docs/DETAIL.zh.md', 'docs/DETAIL.md']) {
       const doc = read(file)

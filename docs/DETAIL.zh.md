@@ -46,7 +46,7 @@ model ──mission_start/evidence/close──► 本会话 journal（JSONL，06
 | `review` | 是 | 带 sha 型 `tip` 时可 |
 | `note` | 否（自述） | 否 |
 
-stale 判定：`tip` 形如 7–40 位十六进制，且与当前完整 HEAD sha **既非前缀也非被包含**时标 stale；因此短 sha、完整 sha 都能正确比较。head 取自当前会话工作目录（活跃会话）、面板冷会话回退宿主 cwd；非仓库环境不做 stale 判定（`head=null` 时一律按新鲜处理——这是已知边界）。
+stale 判定：`tip` 形如 7–40 位十六进制，且与当前完整 HEAD sha **既非前缀也非被包含**时标 stale；因此短 sha、完整 sha 都能正确比较。写入时 `tip` 会经 `git rev-parse --verify <tip>^{commit}` 校验并归一化为完整 sha，不是该仓库里的提交就用 `TIP_NOT_COMMIT` 拒绝。head 取自当前会话工作目录（活跃会话）、面板冷会话回退宿主 cwd；非仓库环境不做 stale 判定（`head=null` 时一律按新鲜处理——这是已知边界）。
 
 ## 系统提示
 

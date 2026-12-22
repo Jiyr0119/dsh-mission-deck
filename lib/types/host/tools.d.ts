@@ -17,6 +17,8 @@ export interface MissionToolsOptions {
     readonly sessionId?: () => string;
     /** Working directory of the calling session; falls back to `process.cwd()`. */
     readonly cwd?: (exec: unknown) => Promise<string | null>;
+    /** Commit-tip verifier; returns the full sha, null for a bad tip, or the input when verification is unavailable. */
+    readonly verifyTip?: (tip: string, cwd: string) => Promise<string | null>;
 }
 /** Tool result text is JSON; `render` turns it into one text block. */
 declare const textOutput: {
@@ -29,7 +31,18 @@ declare const textOutput: {
     }[];
 };
 /**
- * Read `git rev-parse --short HEAD` best-effort.
+ * Validate a commit tip and normalize it to a full sha.
+ *
+ * Returns null when the working directory is a git repository but the tip is not a
+ * commit there (the caller refuses it); returns the tip unchanged when git or a
+ * repository is unavailable, because nothing can be verified in that environment.
+ * @param tip - short or full commit sha supplied by the model.
+ * @param cwd - working directory to verify in.
+ * @returns full sha, null for an invalid tip, or the original tip.
+ */
+export declare function verifyTip(tip: string, cwd: string): Promise<string | null>;
+/**
+ * Read `git rev-parse HEAD` best-effort.
  * @param cwd - directory to run git in.
  * @returns the short sha, or null when git is absent or this is not a repository.
  */

@@ -305,6 +305,8 @@ export function snapshotOf(states: readonly MissionState[], head: string | null,
       acceptance: [],
       evidence: [],
       history: [],
+      canClose: false,
+      uncovered: [],
       counts: { evidence: 0, measured: 0, self: 0, stale: 0 },
     }
   }
@@ -328,6 +330,8 @@ export function snapshotOf(states: readonly MissionState[], head: string | null,
     acceptance: fields.acceptance,
     evidence: fields.evidence,
     history,
+    canClose: !chosen.closed && fields.acceptance.length > 0 && fields.acceptance.every((item) => item.covered),
+    uncovered: fields.acceptance.filter((item) => !item.covered).map((item) => item.id),
     counts: fields.counts,
   }
 }

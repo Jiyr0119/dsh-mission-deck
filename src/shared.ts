@@ -137,6 +137,10 @@ export interface MissionSnapshot {
   readonly evidence: readonly EvidenceView[]
   /** Closed missions before this one, oldest first. */
   readonly history: readonly MissionSummary[]
+  /** True when `mission_close(delivered)` would be accepted right now. */
+  readonly canClose: boolean
+  /** Acceptance ids still lacking fresh measured evidence. */
+  readonly uncovered: readonly number[]
   /** Counts shown in the card footer and used by tests. */
   readonly counts: {
     readonly evidence: number
@@ -162,6 +166,8 @@ export function emptySnapshot(): MissionSnapshot {
     acceptance: [],
     evidence: [],
     history: [],
+    canClose: false,
+    uncovered: [],
     counts: { evidence: 0, measured: 0, self: 0, stale: 0 },
   }
 }
@@ -184,26 +190,29 @@ export function parseSnapshot(text: string): MissionSnapshot | null {
     if (record.v !== SCHEMA_VERSION) return null
     if (!Array.isArray(record.acceptance) || !Array.isArray(record.evidence)) return null
     const counts = record.counts ?? { evidence: 0, measured: 0, self: 0, stale: 0 }
+    const acceptance = (record.acceptance as readonly Partial<AcceptanceView>[]).map((item) => ({
+      id: typeof item?.id === 'number' ? item.id : 0,
+      text: typeof item?.text === 'string' ? item.text : '',
+      covered: item?.covered === true,
+      evidence: Array.isArray(item?.evidence) ? item.evidence : [],
+      selfOnly: item?.selfOnly === true,
+      expired: item?.expired === true,
+    }))
     return {
       closed: false,
       outcome: null,
       summary: null,
       history: Array.isArray(record.history) ? record.history : [],
       ...record,
+      canClose: record.canClose === true,
+      uncovered: Array.isArray(record.uncovered) ? record.uncovered : acceptance.filter((item) => !item.covered).map((item) => item.id),
       counts: {
         evidence: typeof counts.evidence === 'number' ? counts.evidence : 0,
         measured: typeof counts.measured === 'number' ? counts.measured : 0,
         self: typeof counts.self === 'number' ? counts.self : 0,
         stale: typeof counts.stale === 'number' ? counts.stale : 0,
       },
-      acceptance: (record.acceptance as readonly Partial<AcceptanceView>[]).map((item) => ({
-        id: typeof item?.id === 'number' ? item.id : 0,
-        text: typeof item?.text === 'string' ? item.text : '',
-        covered: item?.covered === true,
-        evidence: Array.isArray(item?.evidence) ? item.evidence : [],
-        selfOnly: item?.selfOnly === true,
-        expired: item?.expired === true,
-      })),
+      acceptance,
       evidence: (record.evidence as readonly Partial<EvidenceView>[]).map((item) => ({
         id: typeof item?.id === 'string' ? item.id : '',
         kind: (item?.kind ?? 'note') as EvidenceKind,

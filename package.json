@@ -1,6 +1,6 @@
 {
   "name": "@jiyr0119/dsh-mission-deck",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "任务舱 — 会话语义级任务卡：开任务冻结验收标准、每条交付记一条证据、HEAD 变了自动标 stale、关闭时校验覆盖；四个工具 + /deck + 右侧栏只读面板。不联网、不改会话。 | Mission Deck: freeze acceptance criteria, record receipts, go stale when HEAD moves, verify coverage on close — four tools, /deck, and a read-only sidebar panel.",
   "license": "MIT",
   "type": "module",

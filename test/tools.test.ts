@@ -36,6 +36,8 @@ beforeEach(async () => {
   tools = createTools(store, {}, {
     head: async () => head,
     now: () => new Date(Date.UTC(2026, 11, 18, 0, 0, clock++)),
+    // Tests run inside this git repository; a fake sha must not be rejected as a tip.
+    verifyTip: async (tip) => tip,
   })
 })
 
@@ -58,7 +60,7 @@ describe('mission_start', () => {
 
   it('refuses a second open mission in the same conversation', async () => {
     await run('mission_start', { goal: 'a', acceptance: ['x'] })
-    await expect(tool('mission_start').execute({ goal: 'b', acceptance: ['y'] }, exec)).rejects.toThrow(/already has open mission/u)
+    await expect(tool('mission_start').execute({ goal: 'b', acceptance: ['y'] }, exec)).rejects.toThrow(/\[mission:MISSION_OPEN\].*already has open mission/u)
   })
 
   it('rejects an empty goal and an empty acceptance list', async () => {
@@ -114,6 +116,17 @@ describe('mission_evidence', () => {
     const snapshot = await run('mission_status')
     expect(snapshot.status).toBe('delivered')
     expect(snapshot.counts.measured).toBe(2)
+  })
+
+  it('refuses a tip that is not a commit in the repository', async () => {
+    const strict = createTools(store, {}, {
+      head: async () => 'aaaaaaa',
+      now: () => new Date(),
+      verifyTip: async () => null,
+    })
+    await run('mission_start', { goal: 'g', acceptance: ['one'] })
+    const evidence = strict.find((candidate) => candidate.name === 'mission_evidence')
+    await expect(evidence?.execute({ kind: 'test', ref: 'run_1', tip: 'not-a-commit' }, exec)).rejects.toThrow(/TIP_NOT_COMMIT/u)
   })
 
   it('rejects an acceptance id outside the frozen list', async () => {

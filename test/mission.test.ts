@@ -69,6 +69,8 @@ describe('card fields', () => {
     expect(snapshot.acceptance[0]?.expired).toBe(true)
     expect(snapshot.acceptance[0]?.selfOnly).toBe(false)
     expect(snapshot.counts.stale).toBe(1)
+    expect(snapshot.canClose).toBe(false)
+    expect(snapshot.uncovered).toContain(1)
   })
 
   it('picks the open mission over a closed one and lists earlier closed missions', () => {

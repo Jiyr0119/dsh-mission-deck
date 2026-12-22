@@ -46,7 +46,7 @@ The three uncovered reasons are shown separately: `~ self-report` (note only), `
 | `review` | yes | yes, with a sha-like `tip` |
 | `note` | no (self-report) | no |
 
-Stale: the `tip` is 7–40 hex characters and is neither a prefix of, nor prefixed by, the current full HEAD sha — so both short and full shas compare correctly. HEAD is read from the session working directory (live session) or the Host cwd (cold fallback). Outside a repository no stale check runs (`head=null` treats everything as fresh — a known boundary).
+A `tip` is verified with `git rev-parse --verify <tip>^{commit}` on write and normalized to the full sha (a non-commit is refused with `TIP_NOT_COMMIT`). Stale: the `tip` is 7–40 hex characters and is neither a prefix of, nor prefixed by, the current full HEAD sha — so both short and full shas compare correctly. HEAD is read from the session working directory (live session) or the Host cwd (cold fallback). Outside a repository no stale check runs (`head=null` treats everything as fresh — a known boundary).
 
 ## System prompt
 

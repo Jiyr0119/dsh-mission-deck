@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.1 — 2026-12-22
+
+### Added
+
+- Stable error shape on semantic refusals: `[mission:<CODE>] message next: <action>` — codes `NO_SESSION`, `BAD_ARGUMENT`, `TOO_MANY_ACCEPTANCE`, `MISSION_OPEN`, `NO_MISSION`, `MISSION_CLOSED`, `BAD_KIND`, `BAD_ACCEPTANCE_ID`, `BAD_OUTCOME`, `NO_OPEN_MISSION`, `NO_ACCEPTANCE`, `UNMET_ACCEPTANCE`, `TIP_NOT_COMMIT`, `ID_COLLISION` — so an agent can branch on the code and read one concrete next step.
+- Snapshot carries `canClose` and `uncovered` (ids still lacking fresh measured evidence); malformed older snapshots normalize to safe defaults.
+- `tip` is verified with `git rev-parse --verify <tip>^{commit}` in the session's working directory and normalized to the full sha; a hex string that is not a commit in that repository is refused with `TIP_NOT_COMMIT`. Outside a git repository the tip is stored as given, since there is nothing to verify.
+- README badges (license / CI / npm version / npm downloads / DSH line) on all six family READMEs, and the family cross-link block in README + detail docs.
+
 ## 0.2.0 — 2026-12-22
 
 ### Added

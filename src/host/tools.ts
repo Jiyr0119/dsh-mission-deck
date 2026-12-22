@@ -52,6 +52,8 @@ export interface MissionToolsOptions {
   readonly sessionId?: () => string
   /** Working directory of the calling session; falls back to `process.cwd()`. */
   readonly cwd?: (exec: unknown) => Promise<string | null>
+  /** Commit-tip verifier; returns the full sha, null for a bad tip, or the input when verification is unavailable. */
+  readonly verifyTip?: (tip: string, cwd: string) => Promise<string | null>
 }
 
 /** In-process serialization per journal file, so read-modify-append cannot interleave. */
@@ -73,7 +75,43 @@ const textOutput = {
 }
 
 /**
- * Read `git rev-parse --short HEAD` best-effort.
+ * Validate a commit tip and normalize it to a full sha.
+ *
+ * Returns null when the working directory is a git repository but the tip is not a
+ * commit there (the caller refuses it); returns the tip unchanged when git or a
+ * repository is unavailable, because nothing can be verified in that environment.
+ * @param tip - short or full commit sha supplied by the model.
+ * @param cwd - working directory to verify in.
+ * @returns full sha, null for an invalid tip, or the original tip.
+ */
+export function verifyTip(tip: string, cwd: string): Promise<string | null> {
+  return new Promise((resolve) => {
+    execFile('git', ['rev-parse', '--verify', '--quiet', `${tip}^{commit}`], { cwd, timeout: 2000, encoding: 'utf8' }, (error, stdout) => {
+      if (error === null) {
+        const sha = stdout.trim()
+        resolve(sha === '' ? null : sha)
+        return
+      }
+      execFile('git', ['rev-parse', '--is-inside-work-tree'], { cwd, timeout: 2000, encoding: 'utf8' }, (probeError, probeOut) => {
+        resolve(probeError === null && probeOut.trim() === 'true' ? null : tip)
+      })
+    })
+  })
+}
+
+/**
+ * Stable error shape: `[mission:<CODE>] message next: action`.
+ * @param code - machine-readable error code.
+ * @param message - what went wrong.
+ * @param next - the action that fixes it.
+ * @returns never (throws).
+ */
+function fail(code: string, message: string, next: string): never {
+  throw new Error(`[mission:${code}] ${message} next: ${next}`)
+}
+
+/**
+ * Read `git rev-parse HEAD` best-effort.
  * @param cwd - directory to run git in.
  * @returns the short sha, or null when git is absent or this is not a repository.
  */
@@ -95,7 +133,7 @@ function sessionOf(exec: unknown, fallback?: () => string): string {
   const agent = (exec as { agent?: { id?: unknown } } | undefined)?.agent
   if (typeof agent?.id === 'string' && agent.id !== '') return agent.id
   if (fallback !== undefined) return fallback()
-  throw new Error('mission-deck: the calling session is unavailable; mission tools need an agent')
+  fail('NO_SESSION', 'the calling session is unavailable; mission tools need an agent', 'call the tool from a conversation')
 }
 
 /** Clamp one string argument after trimming. */
@@ -184,20 +222,18 @@ export function createTools(
       const input = (args ?? {}) as Record<string, unknown>
       const sessionId = sessionOf(exec, options.sessionId)
       const goal = textArg(input.goal, 'goal', GOAL_MAX)
-      if (!Array.isArray(input.acceptance)) throw new Error('acceptance must be an array of strings')
+      if (!Array.isArray(input.acceptance)) fail('BAD_ARGUMENT', 'acceptance must be an array of strings', 'pass acceptance as an array of 1-12 strings')
       const acceptance = input.acceptance.map((item) => textArg(item, 'acceptance item', 200))
-      if (acceptance.length === 0) throw new Error('acceptance needs at least one criterion')
+      if (acceptance.length === 0) fail('BAD_ARGUMENT', 'acceptance needs at least one criterion', 'freeze at least one checkable criterion')
       const limit = maxAcceptance()
       if (acceptance.length > limit) {
-        throw new Error(`acceptance has ${acceptance.length} items; this profile allows at most ${limit}`)
+        fail('TOO_MANY_ACCEPTANCE', `acceptance has ${acceptance.length} items; this profile allows at most ${limit}`, 'split the task into separate missions or raise maxAcceptance')
       }
 
       return withLock(store.fileFor(sessionId), async () => {
         const open = openMission(await readStates(sessionId))
         if (open !== undefined) {
-          throw new Error(
-            `this conversation already has open mission ${open.id}; close it with mission_close or inspect it with mission_status before opening another`,
-          )
+          fail('MISSION_OPEN', `this conversation already has open mission ${open.id}`, 'close it with mission_close or inspect it with mission_status before opening another')
         }
 
         const at = now()
@@ -211,7 +247,7 @@ export function createTools(
           states = await readStates(sessionId)
           if (states.some((state) => state.id === id)) break
         }
-        if (!states.some((state) => state.id === id)) throw new Error('could not allocate a unique mission id')
+        if (!states.some((state) => state.id === id)) fail('ID_COLLISION', 'could not allocate a unique mission id', 'retry mission_start')
         return encodeSnapshot(snapshotOf(states, await head(exec), now().toISOString()))
       })
     },
@@ -258,28 +294,37 @@ export function createTools(
       const sessionId = sessionOf(exec, options.sessionId)
       const kind = input.kind
       if (typeof kind !== 'string' || !(EVIDENCE_KINDS as readonly string[]).includes(kind)) {
-        throw new Error(`kind must be one of ${EVIDENCE_KINDS.join(', ')}`)
+        fail('BAD_KIND', `kind must be one of ${EVIDENCE_KINDS.join(', ')}`, 'use test, file, commit, review or note')
       }
       const ref = textArg(input.ref, 'ref', EVIDENCE_REF_MAX)
-      const tip = input.tip === undefined ? null : textArg(input.tip, 'tip', 120)
+      let tip = input.tip === undefined ? null : textArg(input.tip, 'tip', 120)
+      if (tip !== null) {
+        let cwd = process.cwd()
+        try {
+          cwd = (await options.cwd?.(exec)) ?? process.cwd()
+        } catch {
+          cwd = process.cwd()
+        }
+        const verify = options.verifyTip ?? verifyTip
+        const verified = await verify(tip, cwd)
+        if (verified === null) fail('TIP_NOT_COMMIT', `tip ${tip} is not a commit in this repository`, 'pass the current commit sha (git rev-parse HEAD) or omit tip')
+        tip = verified
+      }
       const note = input.note === undefined ? null : textArg(input.note, 'note', NOTE_MAX)
 
       return withLock(store.fileFor(sessionId), async () => {
       const states = await readStates(sessionId)
       const open = openMission(states)
       if (open === undefined) {
-        throw new Error(
-          states.length === 0
-            ? 'no mission in this conversation; call mission_start first'
-            : `mission ${states[states.length - 1]!.id} is closed; call mission_start to open a new one`,
-        )
+        if (states.length === 0) fail('NO_MISSION', 'no mission in this conversation', 'call mission_start first')
+        fail('MISSION_CLOSED', `mission ${states[states.length - 1]!.id} is closed`, 'call mission_start to open a new one')
       }
 
       const covered = Array.isArray(input.acceptance)
         ? input.acceptance.map((item) => {
-            if (typeof item !== 'number' || !Number.isInteger(item)) throw new Error('acceptance ids must be integers')
+            if (typeof item !== 'number' || !Number.isInteger(item)) fail('BAD_ACCEPTANCE_ID', 'acceptance ids must be integers', 'pass 1-based integer ids')
             if (item < 1 || item > open.acceptance.length) {
-              throw new Error(`acceptance id ${item} is outside 1..${open.acceptance.length}`)
+              fail('BAD_ACCEPTANCE_ID', `acceptance id ${item} is outside 1..${open.acceptance.length}`, 'use an id from mission_status')
             }
             return item
           })
@@ -347,24 +392,25 @@ export function createTools(
       const sessionId = sessionOf(exec, options.sessionId)
       const outcome = input.outcome
       if (typeof outcome !== 'string' || !(OUTCOMES as readonly string[]).includes(outcome)) {
-        throw new Error(`outcome must be one of ${OUTCOMES.join(', ')}`)
+        fail('BAD_OUTCOME', `outcome must be one of ${OUTCOMES.join(', ')}`, 'use delivered, partial or abandoned')
       }
       const summary = input.summary === undefined ? null : textArg(input.summary, 'summary', SUMMARY_MAX)
 
       return withLock(store.fileFor(sessionId), async () => {
       const states = await readStates(sessionId)
       const open = openMission(states)
-      if (open === undefined) throw new Error('no open mission in this conversation')
-      if (open.acceptance.length === 0) throw new Error('the open mission has no acceptance criteria; refused to close it as delivered')
+      if (open === undefined) fail('NO_OPEN_MISSION', 'no open mission in this conversation', 'call mission_start first')
+      if (open.acceptance.length === 0) fail('NO_ACCEPTANCE', 'the open mission has no acceptance criteria', 'close it as abandoned or reopen a mission')
 
       const currentHead = await head(exec)
       const snapshot = snapshotOf(states, currentHead, now().toISOString())
       if (outcome === 'delivered') {
         const missing = snapshot.acceptance.filter((item) => !item.covered)
         if (missing.length > 0) {
-          throw new Error(
-            `cannot close as delivered: acceptance ${missing.map((item) => item.id).join(', ')} `
-            + 'lacks fresh measured evidence (a note is not proof); use partial or abandoned instead',
+          fail(
+            'UNMET_ACCEPTANCE',
+            `cannot close as delivered: acceptance ${missing.map((item) => item.id).join(', ')} lacks fresh measured evidence (a note is not proof)`,
+            'record fresh measured evidence for those ids, or close with outcome partial or abandoned',
           )
         }
       }
