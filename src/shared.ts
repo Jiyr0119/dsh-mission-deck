@@ -14,7 +14,7 @@ export const COMMAND_NAME = 'deck'
 export const TAB_KIND = 'mission-deck'
 
 /** Typert Remote namespace of the Host panel service. */
-export const MISSION_NAMESPACE = 'mission'
+export const MISSION_NAMESPACE = 'jiyr0119MissionDeck'
 
 /**
  * Journal schema version. v0.2 added close events and multi-mission payloads under the
@@ -183,12 +183,37 @@ export function parseSnapshot(text: string): MissionSnapshot | null {
     const record = value as Partial<MissionSnapshot>
     if (record.v !== SCHEMA_VERSION) return null
     if (!Array.isArray(record.acceptance) || !Array.isArray(record.evidence)) return null
+    const counts = record.counts ?? { evidence: 0, measured: 0, self: 0, stale: 0 }
     return {
       closed: false,
       outcome: null,
       summary: null,
-      history: [],
+      history: Array.isArray(record.history) ? record.history : [],
       ...record,
+      counts: {
+        evidence: typeof counts.evidence === 'number' ? counts.evidence : 0,
+        measured: typeof counts.measured === 'number' ? counts.measured : 0,
+        self: typeof counts.self === 'number' ? counts.self : 0,
+        stale: typeof counts.stale === 'number' ? counts.stale : 0,
+      },
+      acceptance: (record.acceptance as readonly Partial<AcceptanceView>[]).map((item) => ({
+        id: typeof item?.id === 'number' ? item.id : 0,
+        text: typeof item?.text === 'string' ? item.text : '',
+        covered: item?.covered === true,
+        evidence: Array.isArray(item?.evidence) ? item.evidence : [],
+        selfOnly: item?.selfOnly === true,
+        expired: item?.expired === true,
+      })),
+      evidence: (record.evidence as readonly Partial<EvidenceView>[]).map((item) => ({
+        id: typeof item?.id === 'string' ? item.id : '',
+        kind: (item?.kind ?? 'note') as EvidenceKind,
+        ref: typeof item?.ref === 'string' ? item.ref : '',
+        tip: typeof item?.tip === 'string' ? item.tip : null,
+        note: typeof item?.note === 'string' ? item.note : null,
+        self: item?.self === true,
+        stale: item?.stale === true,
+        at: typeof item?.at === 'string' ? item.at : '',
+      })),
     } as MissionSnapshot
   } catch {
     return null

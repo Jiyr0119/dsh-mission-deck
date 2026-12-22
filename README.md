@@ -43,7 +43,7 @@ The plugin registers one short standing instruction through `systemPrompt.sectio
 - No orchestration: it does not spawn agents, merge code or create worktrees (that is swarm / tower territory);
 - Not a replacement for `goal` / `todo`: goal decides whether to keep running, todo decides the next step, Mission Deck only records delivery and proof;
 - The JSONL journal (`~/.dsh/mission-deck/<sessionId>-<hash>.jsonl`, mode `0600`; `dataDir` overrides the directory) is the plugin's only ledger; the session log keeps every tool call, but the card is not rebuilt from it — deleting the journal loses the card history;
-- The panel reads through the plugin's own Typert Remote namespace `mission`; its `sessionId` parameter is authorized per session by the gateway, and the service never enumerates sessions;
+- The panel reads through the plugin's own Typert Remote namespace `jiyr0119MissionDeck`; its `sessionId` parameter is authorized per session by the gateway, and the service never enumerates sessions;
 - Stale checks read HEAD from the session's working directory for a live session, falling back to the Host cwd; outside a git repository no stale check runs.
 
 ## What if the model does not call the tools?

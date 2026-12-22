@@ -10,7 +10,7 @@ export declare const COMMAND_NAME = "deck";
 /** Right-sidebar tab kind handed to `sidebarRight.openTab`. */
 export declare const TAB_KIND = "mission-deck";
 /** Typert Remote namespace of the Host panel service. */
-export declare const MISSION_NAMESPACE = "mission";
+export declare const MISSION_NAMESPACE = "jiyr0119MissionDeck";
 /**
  * Journal schema version. v0.2 added close events and multi-mission payloads under the
  * same version because every new field is optional for a v0.1 reader; a v0.1 journal is

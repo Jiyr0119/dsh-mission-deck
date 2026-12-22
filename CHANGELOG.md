@@ -7,7 +7,7 @@
 - `mission_close(outcome, summary?)`: closes the open mission. `delivered` is refused unless every acceptance criterion is covered by fresh measured evidence; `partial` / `abandoned` carry a summary instead.
 - Mission history: a conversation may close a mission and open the next; closed missions travel under `history` on the card and in `/deck list`.
 - `/deck list` and `/deck export` (Markdown card for PR bodies / handoff notes).
-- Right-sidebar **任务 / Missions** panel: a keyed `sidebar.right.pane.tab` entry bound to the current session, reading the card through the plugin's own Typert Remote namespace `mission` (`snapshot(sessionId)`); polls every 2.5 s, keeps the last good card on a failed read.
+- Right-sidebar **任务 / Missions** panel: a keyed `sidebar.right.pane.tab` entry bound to the current session, reading the card through the plugin's own Typert Remote namespace `jiyr0119MissionDeck` (`snapshot(sessionId)`); polls every 2.5 s, keeps the last good card on a failed read.
 - Standing usage instruction registered through `systemPrompt.section` so the model actually calls the tools: start before multi-step work, record evidence as it lands, check `mission_status` before claiming completion, close with an honest outcome.
 - Closed-mission rendering on the chat card: outcome pill, closing summary, history footer.
 

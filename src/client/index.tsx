@@ -16,7 +16,7 @@
  * @module @jiyr0119/dsh-mission-deck/client
  */
 import { Component, type JSX, type ReactNode } from 'react'
-import { CARD_TOOL_NAMES, PACKAGE_NAME, TAB_KIND } from '../shared'
+import { CARD_TOOL_NAMES, MISSION_NAMESPACE, PACKAGE_NAME, TAB_KIND } from '../shared'
 import { MissionCard, type ToolviewProps } from './card'
 import { DICTS, LOCALE_IDS } from './locales'
 import { MissionPanel, type PanelProps } from './panel'
@@ -100,7 +100,22 @@ export function apply(ctx: CtxLike): void {
   try {
     const locale = ctx.get('locale') as LocaleLike | undefined
     if (locale !== undefined) {
-      for (const id of LOCALE_IDS) locale.register(NS, id, DICTS[id])
+      try {
+        ctx.effect(() => {
+          const disposers = LOCALE_IDS.map((id) => locale.register(NS, id, DICTS[id]))
+          return () => {
+            for (const dispose of disposers) {
+              try {
+                dispose()
+              } catch {
+                /* owned by the locale service */
+              }
+            }
+          }
+        })
+      } catch (error) {
+        console.warn(`[${NS}] locale register failed; card falls back to bundled dictionaries`, error)
+      }
       const bound = locale.bind(NS)
       translate = (key: string): string => {
         try {
@@ -144,7 +159,7 @@ export function apply(ctx: CtxLike): void {
   let face: MissionFace | null = null
   try {
     // Mount the Handwritten Host-for-Client contribution first: the panel cannot read
-    // anything until `remote.mission` exists. A failure here leaves the panel in its
+    // anything until the namespace service exists. A failure here leaves the panel in its
     // retry state instead of taking the tab down.
     ctx.inject(['remote'], (scope) => {
       const scoped = scope as unknown as { remote?: RemoteLike; effect(fn: () => () => void): void }
@@ -168,9 +183,9 @@ export function apply(ctx: CtxLike): void {
         if (dispose !== null) void dispose()
       })
     })
-    // Two names on purpose: `remote` to read the parent, `remote.mission` so this
+    // Two names on purpose: `remote` to read the parent, the namespaced service so this
     // callback runs only after the namespace service itself exists.
-    ctx.inject(['remote', 'remote.mission'], (scope) => {
+    ctx.inject(['remote', `remote.${MISSION_NAMESPACE}`], (scope) => {
       const scoped = scope as unknown as { remote?: RemoteLike; effect(fn: () => () => void): void }
       const mounted = scoped.remote?.mission
       if (mounted === undefined) return

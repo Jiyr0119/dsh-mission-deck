@@ -43,7 +43,7 @@ dsh plugin --profile desktop add @jiyr0119/dsh-mission-deck
 - 不做编排：不拉子 agent、不合并代码、不做 worktree（那是 swarm / tower 的地盘）；
 - 不替代 goal / todo：goal 管「要不要继续跑」，todo 管「下一步做什么」，任务舱只管「交付与证据」；
 - 日志 `~/.dsh/mission-deck/*.jsonl`（`0600`）是**本插件唯一的账本**；会话日志里保留了每次工具调用的原文，但任务卡不会自动从会话日志重建——删掉 journal 即丢历史；
-- 面板走插件自己的 Typert Remote 命名空间 `mission`，参数名 `sessionId` 由网关按会话授权，不枚举会话；
+- 面板走插件自己的 Typert Remote 命名空间 `jiyr0119MissionDeck`，参数名 `sessionId` 由网关按会话授权，不枚举会话；
 - stale 的 HEAD 取当前会话的工作目录（活跃会话）或宿主 cwd（冷会话回退），非 git 目录不做 stale 判定。
 
 ## 数据

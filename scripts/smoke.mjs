@@ -117,7 +117,7 @@ assert.match(exported.text, /^# 任务 /u)
 assert.match(exported.text, /## 验收/u)
 
 // the panel channel: built service answers the same snapshot as the tools
-const service = ctx.get('mission')
+const service = ctx.get('jiyr0119MissionDeck')
 assert.equal(typeof service?.snapshot, 'function')
 const fromService = JSON.parse(await service.snapshot(sessionId, new AbortController().signal))
 assert.equal(fromService.id, next.snapshot.id)

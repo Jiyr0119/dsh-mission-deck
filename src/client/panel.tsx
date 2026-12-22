@@ -45,6 +45,7 @@ export function MissionPanel(props: PanelProps): JSX.Element {
   const alive = useRef(true)
   const sessionRef = useRef(sessionId)
   sessionRef.current = sessionId
+  const seqRef = useRef(0)
   const [state, setState] = useState<ViewState>({ phase: 'idle' })
 
   const load = useCallback(async (): Promise<void> => {
@@ -53,11 +54,12 @@ export function MissionPanel(props: PanelProps): JSX.Element {
       return
     }
     const target = sessionId
+    const seq = ++seqRef.current
     setState((previous) => previous.snapshot === undefined ? { phase: 'loading' } : previous)
     const outcome = await snapshotRef.current(target)
-    // A slow read for the previous session must never overwrite the card of the
-    // session the tab now points at.
-    if (!alive.current || sessionRef.current !== target) return
+    // Only the latest read wins: a slow read for the previous session (or an earlier
+    // poll of this one) must never overwrite a newer card.
+    if (!alive.current || sessionRef.current !== target || seq !== seqRef.current) return
     if (outcome.ok) setState({ phase: 'ready', snapshot: outcome.snapshot })
     else setState((previous) => previous.snapshot === undefined ? { phase: 'error', error: outcome.error } : { phase: 'ready', snapshot: previous.snapshot, error: outcome.error })
   }, [sessionId])
@@ -65,7 +67,12 @@ export function MissionPanel(props: PanelProps): JSX.Element {
   useEffect(() => {
     alive.current = true
     void load()
-    const timer = setInterval(() => { void load() }, POLL_MS)
+    const timer = setInterval(() => {
+      // Do not poll a hidden document: a kept-mounted tab of a background session
+      // would otherwise spawn a git probe every 2.5 s for nothing.
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
+      void load()
+    }, POLL_MS)
     return () => {
       alive.current = false
       clearInterval(timer)
