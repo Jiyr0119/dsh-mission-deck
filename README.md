@@ -6,6 +6,7 @@
 [![npm](https://img.shields.io/npm/v/@jiyr0119/dsh-mission-deck)](https://www.npmjs.com/package/@jiyr0119/dsh-mission-deck)
 [![npm downloads](https://img.shields.io/npm/dt/@jiyr0119/dsh-mission-deck)](https://www.npmjs.com/package/@jiyr0119/dsh-mission-deck)
 ![DSH](https://img.shields.io/badge/DSH-0.3.0--rc.x-4c8dff)
+[![Awesome DSH Plugin](https://awesome-dsh-plugin.com/badge.svg)](https://awesome-dsh-plugin.com)
 <!-- badges:end -->
 
 > A session-level mission card for DeepSeek Harness: freeze acceptance criteria up front, record one receipt per delivery, mark evidence stale when HEAD moves, and verify coverage before closing.

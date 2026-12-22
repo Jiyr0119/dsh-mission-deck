@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.6.1 — 2026-12-22
+
+### Changed
+
+- UI consistency pass across the plugin family: the plan `steps` count and closed-history label go through the dictionary; the stale-evidence highlight and progress track use platform tokens instead of hard-coded rgba; a failed poll now shows an inline Retry button; README gains the Awesome DSH Plugin badge.
+
 ## 0.6.0 — 2026-12-22
 
 ### Added

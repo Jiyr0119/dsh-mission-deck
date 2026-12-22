@@ -91,7 +91,7 @@ function EvidenceRow({ record, t }: { record: MissionSnapshot['evidence'][number
       padding: '3px 6px',
       borderRadius: 6,
       fontSize: 11.5,
-      background: record.stale ? 'rgba(230,180,80,.08)' : 'transparent',
+      background: record.stale ? 'color-mix(in srgb, var(--dsw-alias-state-warning-primary, #e6b450) 8%, transparent)' : 'transparent',
       boxShadow: record.stale ? `inset 2px 0 0 ${COLORS.amber}` : 'none',
     }}>
       <span style={{ fontFamily: MONO, fontSize: 10, color: tone, minWidth: 46 }}>{record.kind}</span>
@@ -199,7 +199,7 @@ export function MissionCardView({ snapshot, t }: MissionCardViewProps): JSX.Elem
             fontSize: 10.5,
             color: snapshot.plan.status === 'approved' ? COLORS.green : snapshot.plan.status === 'rejected' ? COLORS.red : COLORS.amber,
           }}>{t(`plan.${snapshot.plan.status}`)}</span>
-          <span style={{ color: COLORS.faint, fontSize: 10.5 }}>{snapshot.plan.steps.length} steps</span>
+          <span style={{ color: COLORS.faint, fontSize: 10.5 }}>{t('card.steps').replace('{n}', String(snapshot.plan.steps.length))}</span>
         </div>
       )}
 
@@ -230,7 +230,7 @@ export function MissionCardView({ snapshot, t }: MissionCardViewProps): JSX.Elem
         <div style={{ fontSize: 10.5, color: COLORS.faint, display: 'flex', gap: 6, flexWrap: 'wrap' }}>
           {snapshot.history.map((item) => (
             <span key={item.id} style={{ fontFamily: MONO }}>
-              {item.id} · {item.outcome ?? 'closed'} · {item.covered}/{item.total}
+              {item.id} · {item.outcome === null ? t('card.closed') : t(`status.${item.outcome}`)} · {item.covered}/{item.total}
             </span>
           ))}
         </div>

@@ -83,7 +83,7 @@ function TeamSection({ team, t }: { team: TeamView, t: (key: string) => string }
             <span>{t('team.context')}</span>
             <span>{context.pct}% · {fmtTokens(context.used)}/{fmtTokens(context.window)}</span>
           </div>
-          <div style={{ height: 5, borderRadius: 999, background: 'rgba(255,255,255,.08)', overflow: 'hidden', marginTop: 4 }}>
+          <div style={{ height: 5, borderRadius: 999, background: 'var(--dsw-alias-border-secondary, rgba(255,255,255,.08))', overflow: 'hidden', marginTop: 4 }}>
             <div style={{ width: `${context.pct}%`, height: '100%', background: context.pct >= 80 ? COLORS.amber : COLORS.accent }} />
           </div>
         </div>
@@ -253,7 +253,16 @@ export function MissionPanel(props: PanelProps): JSX.Element {
         {session && state.team !== undefined && <TeamSection team={state.team} t={t} />}
 
         {state.error !== undefined && state.snapshot !== undefined && (
-          <p style={{ fontSize: 11, color: COLORS.amber, margin: 0 }}>{t('panel.staleRead')}: {state.error}</p>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 11, color: COLORS.amber }}>
+            <span>{t('panel.staleRead')}: {state.error}</span>
+            <button
+              type="button"
+              onClick={refresh}
+              style={{ fontSize: 11, color: COLORS.amber, background: 'transparent', border: `1px solid ${COLORS.amber}`, borderRadius: 7, padding: '4px 9px', minHeight: 24, cursor: 'pointer' }}
+            >
+              {t('panel.retry')}
+            </button>
+          </div>
         )}
       </div>
     </div>
