@@ -48,6 +48,21 @@ model ──mission_start/evidence/close──► 本会话 journal（JSONL，06
 
 stale 判定：`tip` 形如 7–40 位十六进制，且与当前完整 HEAD sha **既非前缀也非被包含**时标 stale；因此短 sha、完整 sha 都能正确比较。写入时 `tip` 会经 `git rev-parse --verify <tip>^{commit}` 校验并归一化为完整 sha，不是该仓库里的提交就用 `TIP_NOT_COMMIT` 拒绝。head 取自当前会话工作目录（活跃会话）、面板冷会话回退宿主 cwd；非仓库环境不做 stale 判定（`head=null` 时一律按新鲜处理——这是已知边界）。
 
+## 团队快照（v0.3，只读适配器）
+
+侧栏面板在任务卡下面多一段只读聚合，全部按当前会话 id / 当前会话工作目录取数：
+
+| 来源 | 读取 | 展示 | 失败时 |
+|---|---|---|---|
+| dsh-context | `sessionProjections.getProjections(session, ['contextTimeline'])` | used / window / %，进度条 ≥80% 变琥珀色 | 隐藏 |
+| swarm-board | `<DSH_HOME>/storages/swarm-board/<会话 id>.json`（v1） | 标题、状态、成员 chip、最新帖子、帖子数 | 隐藏 |
+| dsh-tower | `git rev-parse --git-common-dir` → `<common-dir>/dsh-tower/state.json`（schemaVersion 5） | 最多 8 条 mission：status、title、done/total、最近评审 | 隐藏 |
+
+- 不 import 任何插件；只读文件与服务，且 swarm 只按当前会话 id 读，绝不枚举目录；tower 只读当前工作目录的 git common dir；
+- 文件 >4MiB、坏 JSON、版本不符、字段缺失都返回 `null`，不抛错、不改名；
+- 面板每次轮询并行读 card + team（2.5s，隐藏时停），最新请求胜出；team 读取失败保留上一份，不清空卡片；
+- 全部为空时显示一行「未检测到 swarm / tower / context 数据（可选）」。
+
 ## 系统提示
 
 `ctx.systemPrompt.section({ name: 'mission-deck:usage', order: 16000 })`，约 190 字，会话级常驻一次：多步任务先冻结验收、可验证一步就记证据、声称完成前查 `mission_status`、收尾 `mission_close`（delivered 需全覆盖，否则 partial/abandoned）。一句话能答的问题不要开任务。
@@ -61,6 +76,10 @@ stale 判定：`tip` 形如 7–40 位十六进制，且与当前完整 HEAD sha
 - 进程内按文件串行化读取-追加，避免两个 open mission 或重复 evidence id。
 
 ## 已知限制
+
+- 团队快照只是展示，不参与「已交付」判定；swarm 成员的 running/waiting 来自 board 自身记录的 `state`，不是实时 activity；
+- 上下文预算依赖 dsh-context 的 `contextTimeline`；冷会话（非 live）读不到时隐藏；
+- Tower 评审只读最近一条（按 round 最大）；不展示发行/合并动作；
 
 - 只识别 sha 型指纹；没有 `tip` 的证据永远不会 stale（模型省略 tip 即可绕过 stale，delivered 仍可通过）；
 - 无 tip 证据在非 git 目录下同样不会被判 stale；

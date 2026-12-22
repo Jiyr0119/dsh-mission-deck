@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.3.0 — 2026-12-22
+
+### Added
+
+- Read-only **team snapshot** in the sidebar panel, above the mission card's footer: context budget (via the `contextTimeline` projection, used/window/pct), the swarm board for this conversation (title, state, members, latest post, post count) and the tower missions in this repository (status, title, done/total tasks, latest review). Each adapter degrades to `null` when its plugin, file or service is absent; nothing is imported from those plugins.
+- New Remote method `team(sessionId)` on the same `jiyr0119MissionDeck` namespace; `sessionId` is authorized by the gateway, swarm is read only for the calling session id, tower only from the working directory's git common dir.
+- `src/host/adapters.ts` with pure-ish readers and fixtures-based tests (`readSwarm`, `readTower`, `readContextBudget`, `collectTeam`).
+
+### Changed
+
+- Panel header/footer wording updated; the panel now reads card + team in parallel each poll (still 2.5 s, skipped while hidden, latest request wins).
+- Roadmap: v0.3 is the adapter round; the optional plan gate moves to v0.4.
+
 ## 0.2.1 — 2026-12-22
 
 ### Added

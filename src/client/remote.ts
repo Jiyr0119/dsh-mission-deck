@@ -12,7 +12,7 @@
  *
  * @module @jiyr0119/dsh-mission-deck/client/remote
  */
-import { MISSION_NAMESPACE, PACKAGE_NAME, parseSnapshot, type MissionSnapshot } from '../shared'
+import { MISSION_NAMESPACE, PACKAGE_NAME, parseSnapshot, parseTeamView, type MissionSnapshot, type TeamView } from '../shared'
 
 /** One Remote failure as it crosses the wire. */
 export interface RemoteFailureLike {
@@ -33,9 +33,10 @@ export interface StrictCodec<Value = unknown> {
   readonly description?: string
 }
 
-/** The mounted namespace face: one unary call. */
+/** The mounted namespace face: two unary calls. */
 export interface MissionFace {
   snapshot(sessionId: string, signal?: AbortSignal): Promise<RemoteResultLike<unknown>>
+  team(sessionId: string, signal?: AbortSignal): Promise<RemoteResultLike<unknown>>
 }
 
 /** Structural subset of `ctx.remote` used by this plugin. */
@@ -88,7 +89,48 @@ export const MISSION_CONTRIBUTION: MissionContribution = {
       result: RESULT_CODEC,
       description: 'Read one conversation\'s mission card.',
     },
+    {
+      id: `${PACKAGE_NAME}#${MISSION_NAMESPACE}/team`,
+      service: MISSION_NAMESPACE,
+      namespace: MISSION_NAMESPACE,
+      method: 'team',
+      invocation: { kind: 'direct' },
+      parameters: [{ name: 'sessionId', wire: 'sessionId', source: 'json', codec: STRING_CODEC }],
+      cancellation: { parameter: 'signal' },
+      result: RESULT_CODEC,
+      description: 'Read the read-only neighbours (swarm board, tower missions, context budget) for one conversation.',
+    },
   ],
+}
+
+/** Outcome of one team read, flattened for rendering. */
+export type TeamOutcome =
+  | { readonly ok: true, readonly team: TeamView }
+  | { readonly ok: false, readonly code: string, readonly error: string }
+
+/**
+ * Call `team(sessionId)` and parse the view.
+ * @param face - mounted namespace face, or null while the contribution is mounting.
+ * @param sessionId - target session.
+ * @returns the view or a named failure; never throws.
+ */
+export async function callTeam(face: MissionFace | null, sessionId: string): Promise<TeamOutcome> {
+  if (face === null) return { ok: false, code: 'no-remote', error: 'the mission channel is still mounting' }
+  if (typeof sessionId !== 'string' || sessionId === '') {
+    return { ok: false, code: 'no-session', error: 'no conversation selected' }
+  }
+  try {
+    const result = await face.team(sessionId)
+    if (result.ok !== true) {
+      return { ok: false, code: result.error?.code ?? 'remote', error: result.error?.message ?? 'the Host refused the read' }
+    }
+    if (typeof result.value !== 'string') return { ok: false, code: 'bad-response', error: 'the Host returned a non-string team view' }
+    const team = parseTeamView(result.value)
+    if (team === null) return { ok: false, code: 'bad-response', error: 'the team view could not be parsed' }
+    return { ok: true, team }
+  } catch (error) {
+    return { ok: false, code: 'local-error', error: String((error as Error)?.message ?? error) }
+  }
 }
 
 /** Outcome of one panel read, flattened for rendering. */

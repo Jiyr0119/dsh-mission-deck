@@ -24,6 +24,7 @@ import { registerSlot, type SlotsLike } from './register-slot'
 import {
   MISSION_CONTRIBUTION,
   callSnapshot,
+  callTeam,
   type MissionFace,
   type RemoteLike,
 } from './remote'
@@ -243,6 +244,7 @@ export function apply(ctx: CtxLike): void {
         priority: SIDEBAR_PRIORITY,
         inject: () => ({
           snapshot: (sessionId: string) => callSnapshot(face, sessionId),
+          team: (sessionId: string) => callTeam(face, sessionId),
         }),
       }, ((props: PanelProps) => (
         <SafeBoundary fallback={<p style={{ margin: 0, padding: '12px 14px', fontSize: 12.5, color: 'var(--dsw-alias-state-error-primary, #f16d6d)' }}>{translate('panel.error')}</p>}>

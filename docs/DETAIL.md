@@ -48,6 +48,27 @@ The three uncovered reasons are shown separately: `~ self-report` (note only), `
 
 A `tip` is verified with `git rev-parse --verify <tip>^{commit}` on write and normalized to the full sha (a non-commit is refused with `TIP_NOT_COMMIT`). Stale: the `tip` is 7–40 hex characters and is neither a prefix of, nor prefixed by, the current full HEAD sha — so both short and full shas compare correctly. HEAD is read from the session working directory (live session) or the Host cwd (cold fallback). Outside a repository no stale check runs (`head=null` treats everything as fresh — a known boundary).
 
+## Team snapshot (v0.3, read-only adapters)
+
+Below the card the sidebar panel shows a read-only aggregate, keyed by the current
+session id / working directory:
+
+| Source | Read | Shown | On failure |
+|---|---|---|---|
+| dsh-context | `sessionProjections.getProjections(session, ['contextTimeline'])` | used / window / %, bar turns amber at ≥80% | hidden |
+| swarm-board | `<DSH_HOME>/storages/swarm-board/<session id>.json` (v1) | title, state, member chips, latest post, post count | hidden |
+| dsh-tower | `git rev-parse --git-common-dir` → `<common-dir>/dsh-tower/state.json` (schemaVersion 5) | up to 8 missions: status, title, done/total, latest review | hidden |
+
+- No plugin is imported: only files and services are read; swarm is read by the current
+  session id only (never by scanning the directory); tower only from the working
+  directory's git common dir;
+- A file over 4 MiB, bad JSON, a different schema or missing fields yield `null`; nothing
+  throws, nothing is renamed;
+- Each poll reads card + team in parallel (2.5 s, skipped while hidden), latest request
+  wins; a failed team read keeps the previous block and never clears the card;
+- When every adapter is empty the panel shows one muted "no swarm, tower or context data
+  found (optional)" line.
+
 ## System prompt
 
 `ctx.systemPrompt.section({ name: 'mission-deck:usage', order: 16000 })`, about 190 characters, once per session: freeze acceptance before a multi-step task, record evidence as work lands, check `mission_status` before claiming completion, close with `mission_close` (delivered needs full coverage, otherwise partial/abandoned). A question answerable in one line needs no mission.
@@ -61,6 +82,10 @@ A `tip` is verified with `git rev-parse --verify <tip>^{commit}` on write and no
 - In-process per-file serialization covers read-check-append, so two open missions or duplicate evidence ids cannot be created by racing calls.
 
 ## Known limits
+
+- The team snapshot is display-only and never feeds the `delivered` decision; swarm member running/waiting comes from the board's own `state`, not live activity;
+- The context budget depends on dsh-context's `contextTimeline`; a cold (not live) session hides the line;
+- Tower shows only the latest review per mission (by round) and no merge/release actions;
 
 - Only sha-like fingerprints are recognised; evidence without a `tip` never goes stale (a model can omit it, and `delivered` still passes);
 - Evidence without a tip is also never stale outside a git repository;

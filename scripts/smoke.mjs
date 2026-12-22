@@ -122,5 +122,11 @@ assert.equal(typeof service?.snapshot, 'function')
 const fromService = JSON.parse(await service.snapshot(sessionId, new AbortController().signal))
 assert.equal(fromService.id, next.snapshot.id)
 
+// the adapter channel: shape is stable and every adapter degrades to null
+const team = JSON.parse(await service.team(sessionId, new AbortController().signal))
+assert.equal(team.v, 1)
+assert.equal(typeof team.readAt, 'string')
+for (const key of ['swarm', 'tower', 'context']) assert.ok(key in team)
+
 await rm(dir, { recursive: true, force: true })
-console.log('smoke ok: 4 tools + /deck (status/list/export) + system-prompt nudge; start → evidence → close → next mission verified')
+console.log('smoke ok: 4 tools + /deck + system-prompt nudge + snapshot/team services; start → evidence → close → next mission verified')

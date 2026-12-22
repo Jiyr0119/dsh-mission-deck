@@ -14,9 +14,10 @@
  */
 import type { Context } from '@deepseek-ai/cordis'
 import { Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
-import { MISSION_NAMESPACE, emptySnapshot, encodeSnapshot } from '../shared'
+import { MISSION_NAMESPACE, emptySnapshot, encodeSnapshot, type ContextBudgetView } from '../shared'
 import { replayAll, snapshotOf } from './mission'
 import { headOf } from './tools'
+import { collectTeam } from './adapters'
 import type { MissionStore } from './store'
 
 /**
@@ -36,20 +37,32 @@ export async function missionSnapshotText(store: MissionStore, sessionId: string
   return encodeSnapshot(snapshotOf(states, head, new Date().toISOString()))
 }
 
+/** Resolvers the panel channel needs from the Host. */
+export interface MissionDeckServiceOptions {
+  /** Working directory of a session, when its live Agent is known. */
+  readonly cwdOf?: (sessionId: string) => string | null
+  /** Context budget of a session, when dsh-context is present. */
+  readonly contextOf?: (sessionId: string) => ContextBudgetView | null
+  /** Swarm board directory; defaults to `<DSH_HOME>/storages/swarm-board`. */
+  readonly swarmStateDir?: string
+}
+
 /** Host half of the panel channel. */
 export class MissionDeckService extends TypertRemoteService {
   private readonly store: MissionStore
   private readonly cwdOf: (sessionId: string) => string | null
+  private readonly options: MissionDeckServiceOptions
 
   /**
    * @param ctx - owning Cordis context.
    * @param store - journal this service reads.
-   * @param cwdOf - working directory of a session, when its live Agent is known.
+   * @param options - session directory, context budget and swarm directory resolvers.
    */
-  constructor(ctx: Context, store: MissionStore, cwdOf: (sessionId: string) => string | null = () => null) {
+  constructor(ctx: Context, store: MissionStore, options: MissionDeckServiceOptions = {}) {
     super(ctx, MISSION_NAMESPACE)
     this.store = store
-    this.cwdOf = cwdOf
+    this.options = options
+    this.cwdOf = options.cwdOf ?? (() => null)
   }
 
   /**
@@ -63,5 +76,26 @@ export class MissionDeckService extends TypertRemoteService {
     signal.throwIfAborted()
     const cwd = typeof sessionId === 'string' ? this.cwdOf(sessionId) : null
     return missionSnapshotText(this.store, sessionId, await headOf(cwd ?? process.cwd()))
+  }
+
+  /**
+   * Read the read-only neighbours for one conversation: swarm board, tower missions
+   * and the context budget. Every adapter degrades to null on its own.
+   * @param sessionId - target session, authorized by the gateway.
+   * @param signal - cancellation channel owned by the gateway.
+   * @returns JSON of `TeamView`.
+   */
+  @Remote
+  async team(sessionId: string, signal: AbortSignal): Promise<string> {
+    signal.throwIfAborted()
+    if (typeof sessionId !== 'string' || sessionId.trim() === '') {
+      throw new Error('sessionId is required')
+    }
+    const view = await collectTeam(sessionId, {
+      cwdOf: (id) => this.cwdOf(id),
+      ...this.options.contextOf === undefined ? {} : { contextOf: this.options.contextOf },
+      ...this.options.swarmStateDir === undefined ? {} : { swarmStateDir: this.options.swarmStateDir },
+    })
+    return JSON.stringify(view)
   }
 }

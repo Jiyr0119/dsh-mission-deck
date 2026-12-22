@@ -12,7 +12,7 @@
  *
  * @module @jiyr0119/dsh-mission-deck/client/remote
  */
-import { type MissionSnapshot } from '../shared';
+import { type MissionSnapshot, type TeamView } from '../shared';
 /** One Remote failure as it crosses the wire. */
 export interface RemoteFailureLike {
     readonly code?: string;
@@ -35,9 +35,10 @@ export interface StrictCodec<Value = unknown> {
     };
     readonly description?: string;
 }
-/** The mounted namespace face: one unary call. */
+/** The mounted namespace face: two unary calls. */
 export interface MissionFace {
     snapshot(sessionId: string, signal?: AbortSignal): Promise<RemoteResultLike<unknown>>;
+    team(sessionId: string, signal?: AbortSignal): Promise<RemoteResultLike<unknown>>;
 }
 /** Structural subset of `ctx.remote` used by this plugin. */
 export interface RemoteLike {
@@ -51,6 +52,22 @@ export interface MissionContribution {
 }
 /** The contribution the browser half mounts. */
 export declare const MISSION_CONTRIBUTION: MissionContribution;
+/** Outcome of one team read, flattened for rendering. */
+export type TeamOutcome = {
+    readonly ok: true;
+    readonly team: TeamView;
+} | {
+    readonly ok: false;
+    readonly code: string;
+    readonly error: string;
+};
+/**
+ * Call `team(sessionId)` and parse the view.
+ * @param face - mounted namespace face, or null while the contribution is mounting.
+ * @param sessionId - target session.
+ * @returns the view or a named failure; never throws.
+ */
+export declare function callTeam(face: MissionFace | null, sessionId: string): Promise<TeamOutcome>;
 /** Outcome of one panel read, flattened for rendering. */
 export type SnapshotOutcome = {
     readonly ok: true;

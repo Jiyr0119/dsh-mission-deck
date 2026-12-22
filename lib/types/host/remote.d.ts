@@ -14,6 +14,7 @@
  */
 import type { Context } from '@deepseek-ai/cordis';
 import { TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol';
+import { type ContextBudgetView } from '../shared';
 import type { MissionStore } from './store';
 /**
  * Serialize the current card for one session.
@@ -23,16 +24,26 @@ import type { MissionStore } from './store';
  * @returns the snapshot JSON the panel renders.
  */
 export declare function missionSnapshotText(store: MissionStore, sessionId: string, head: string | null): Promise<string>;
+/** Resolvers the panel channel needs from the Host. */
+export interface MissionDeckServiceOptions {
+    /** Working directory of a session, when its live Agent is known. */
+    readonly cwdOf?: (sessionId: string) => string | null;
+    /** Context budget of a session, when dsh-context is present. */
+    readonly contextOf?: (sessionId: string) => ContextBudgetView | null;
+    /** Swarm board directory; defaults to `<DSH_HOME>/storages/swarm-board`. */
+    readonly swarmStateDir?: string;
+}
 /** Host half of the panel channel. */
 export declare class MissionDeckService extends TypertRemoteService {
     private readonly store;
     private readonly cwdOf;
+    private readonly options;
     /**
      * @param ctx - owning Cordis context.
      * @param store - journal this service reads.
-     * @param cwdOf - working directory of a session, when its live Agent is known.
+     * @param options - session directory, context budget and swarm directory resolvers.
      */
-    constructor(ctx: Context, store: MissionStore, cwdOf?: (sessionId: string) => string | null);
+    constructor(ctx: Context, store: MissionStore, options?: MissionDeckServiceOptions);
     /**
      * Read one conversation's mission card.
      * @param sessionId - target session, authorized by the gateway.
@@ -40,4 +51,12 @@ export declare class MissionDeckService extends TypertRemoteService {
      * @returns the snapshot JSON (empty snapshot when no mission exists).
      */
     snapshot(sessionId: string, signal: AbortSignal): Promise<string>;
+    /**
+     * Read the read-only neighbours for one conversation: swarm board, tower missions
+     * and the context budget. Every adapter degrades to null on its own.
+     * @param sessionId - target session, authorized by the gateway.
+     * @param signal - cancellation channel owned by the gateway.
+     * @returns JSON of `TeamView`.
+     */
+    team(sessionId: string, signal: AbortSignal): Promise<string>;
 }

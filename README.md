@@ -54,6 +54,16 @@ The plugin registers one short standing instruction through `systemPrompt.sectio
 - The panel reads through the plugin's own Typert Remote namespace `jiyr0119MissionDeck`; its `sessionId` parameter is authorized per session by the gateway, and the service never enumerates sessions;
 - Stale checks read HEAD from the session's working directory for a live session, falling back to the Host cwd; outside a git repository no stale check runs.
 
+## Team snapshot in the panel (v0.3)
+
+Below the mission card the sidebar panel shows a **read-only** aggregate:
+
+- **Context**: used / window / % from the `contextTimeline` projection (hidden without dsh-context);
+- **Swarm**: the swarm-board file for this session (`<DSH_HOME>/storages/swarm-board/<session>.json`) — title, members, latest post, post count;
+- **Tower**: `<git-common-dir>/dsh-tower/state.json` (schema v5) — missions, status, done/total tasks, latest review.
+
+Nothing is imported from those plugins: only files and services are read, and any missing one returns `null`, leaving the card untouched.
+
 ## What if the model does not call the tools?
 
 The plugin does not force tool calls. Two things make it likely: a ~190-character standing instruction, and a card that stays visibly empty when evidence is missing. An empty card is itself a signal; `/deck status` always answers.
@@ -62,8 +72,9 @@ The plugin does not force tool calls. Two things make it likely: a ~190-characte
 
 - v0.1: three tools, `/deck status`, in-chat card;
 - **v0.2 (current)**: `mission_close`, mission history, `/deck list` + `/deck export`, right-sidebar Missions panel, system-prompt nudge;
-- v0.3: optional plan gate (`mission_plan` / `mission_verdict`, off by default);
-- v0.4: read-only adapters that fold swarm / tower / context state into the same card.
+- **v0.3 (current)**: read-only team snapshot — context budget (contextTimeline projection), the swarm board for this conversation, and the tower missions in this repository; any missing adapter simply hides;
+- v0.4: optional plan gate (`mission_plan` / `mission_verdict`, off by default);
+- v0.5: export the mission card to memory / resume across conversations.
 
 ## How it relates to Tower
 

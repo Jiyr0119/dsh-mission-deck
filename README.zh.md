@@ -36,6 +36,16 @@ dsh plugin --profile desktop add @jiyr0119/dsh-mission-deck
 
 命令：`/deck status` 打印文本卡片，`/deck list` 列出历史任务，`/deck export` 导出 Markdown，`/deck help` 看说明。**开始任务不用命令**：直接说要交付什么，模型（按常驻提示）会调 `mission_start`；如果它没调，直接说「用任务舱开一个任务」即可。
 
+## 面板里的团队快照（v0.3）
+
+侧栏面板在任务卡下面多一段**只读**聚合：
+
+- **上下文**：`contextTimeline` 投影给的 used / window / %（没装 dsh-context 就隐藏）；
+- **蜂群**：按当前会话 id 找 swarm-board 的 `<DSH_HOME>/storages/swarm-board/<会话>.json`，显示标题、成员、最新帖子、帖子数；
+- **Tower**：`<git-common-dir>/dsh-tower/state.json`（schema v5），显示本仓库的 mission、状态、任务进度与最近评审。
+
+不 import 任何插件，只读文件与服务；任何一个不存在都返回 `null`，面板照常显示任务卡。
+
 ## 它怎么让模型「自觉」
 
 插件注册一段常驻系统提示（`systemPrompt.section`，约 200 字），告诉模型：多步骤任务先 `mission_start`；每完成一项可验证的工作就 `mission_evidence`；声称完成前 `mission_status`；收尾 `mission_close`。一段话，只在会话里出现一次，不是每步重复。
@@ -69,8 +79,9 @@ dsh plugin --profile desktop add @jiyr0119/dsh-mission-deck
 
 - v0.1：三个工具 + `/deck status` + 聊天内卡片；
 - **v0.2（当前）**：`mission_close` + 多任务历史 + `/deck list/export` + 右侧栏「任务」面板 + 系统提示 nudge；
-- v0.3：可选计划门禁（`mission_plan` / `mission_verdict`，默认关）；
-- v0.4：只读适配器，把 swarm / tower / context 的状态聚合进同一张卡。
+- **v0.3（当前）**：只读「团队快照」——上下文预算（context 投影）、本会话蜂群（swarm board）、本仓库 Tower 任务（tower state），缺哪个就隐藏哪个；
+- v0.4：可选计划门禁（`mission_plan` / `mission_verdict`，默认关）；
+- v0.5：任务卡导出到记忆 / 跨会话续接。
 
 ## 和 Tower 的区别
 

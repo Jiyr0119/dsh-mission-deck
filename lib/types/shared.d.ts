@@ -151,3 +151,87 @@ export declare function formatCard(snapshot: MissionSnapshot): string;
  * @returns a self-contained Markdown document.
  */
 export declare function formatMarkdown(snapshot: MissionSnapshot): string;
+/** One member of a swarm board, as the panel shows it. */
+export interface SwarmMemberView {
+    /** Board name. */
+    readonly name: string;
+    /** worker | verifier | monitor | auditor. */
+    readonly role: string;
+    /** running | waiting | killed. */
+    readonly state: string;
+}
+/** Read-only view of a running or closed swarm for this conversation. */
+export interface SwarmView {
+    /** Swarm title. */
+    readonly title: string;
+    /** Whether the swarm was stopped. */
+    readonly closed: boolean;
+    /** work | survey, when recorded. */
+    readonly mode: string | null;
+    /** Members in board order. */
+    readonly members: readonly SwarmMemberView[];
+    /** Number of posts kept on the board. */
+    readonly postCount: number;
+    /** Latest post excerpt, or null. */
+    readonly latest: {
+        readonly from: string;
+        readonly text: string;
+        readonly at: string;
+    } | null;
+}
+/** One Tower mission as the panel shows it. */
+export interface TowerMissionView {
+    /** Mission id. */
+    readonly id: string;
+    /** Mission title. */
+    readonly title: string;
+    /** build | survey | artifact. */
+    readonly kind: string;
+    /** planned | active | completed | blocked | paused | merged | abandoned. */
+    readonly status: string;
+    /** Tasks not finished. */
+    readonly openTasks: number;
+    /** Total tasks. */
+    readonly totalTasks: number;
+    /** Latest review summary for this mission, or null. */
+    readonly review: {
+        readonly status: string;
+        readonly verdict: string | null;
+        readonly round: number;
+    } | null;
+}
+/** Read-only view of the dsh-tower state in this repository. */
+export interface TowerView {
+    /** Missions, most recently updated first. */
+    readonly missions: readonly TowerMissionView[];
+}
+/** Context budget for the conversation. */
+export interface ContextBudgetView {
+    /** Tokens currently counted as used. */
+    readonly used: number;
+    /** Model context window. */
+    readonly window: number;
+    /** Rounded percentage, 0-100. */
+    readonly pct: number;
+}
+/** Everything the panel shows beside the mission card. */
+export interface TeamView {
+    /** Wire version. */
+    readonly v: 1;
+    /** ISO-8601 read time. */
+    readonly readAt: string;
+    /** Swarm board for this conversation, or null when absent. */
+    readonly swarm: SwarmView | null;
+    /** Tower state for this repository, or null when absent. */
+    readonly tower: TowerView | null;
+    /** Context budget, or null when unavailable. */
+    readonly context: ContextBudgetView | null;
+}
+/** An empty team view: no adapter found anything. */
+export declare function emptyTeamView(): TeamView;
+/**
+ * Parse a team snapshot the Host returned.
+ * @param text - JSON text.
+ * @returns the view, or null when it is not one.
+ */
+export declare function parseTeamView(text: string): TeamView | null;

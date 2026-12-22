@@ -19,6 +19,7 @@ import { createTools, type MissionTool } from './host/tools'
 import { createDeckCommand } from './host/command'
 import { readField, type ConfigField } from './host/config'
 import { MissionDeckService } from './host/remote'
+import { defaultSwarmStateDir, readContextBudget } from './host/adapters'
 
 /**
  * Standing instruction that makes the ledger self-enforcing.
@@ -70,6 +71,10 @@ export default {
     const sessions = ctx.get('sessions') as unknown as {
       get?(id: string): unknown
     } | undefined
+    const projections = ctx.get('sessionProjections') as unknown as {
+      getProjections?(session: unknown, keys?: readonly string[]): unknown
+    } | undefined
+    const contextOf = (sessionId: string) => readContextBudget(sessions, projections, sessionId)
     const cwdOfExec = async (exec: unknown): Promise<string | null> => {
       const agent = (exec as { agent?: unknown } | undefined)?.agent
       if (workingDirectory?.ensure === undefined || agent === undefined) return null
@@ -93,7 +98,7 @@ export default {
     // sessionId parameter. A duplicate mount (second copy of this bundle) throws on
     // the namespace; the tools and command below still register.
     try {
-      new MissionDeckService(ctx, store, cwdOfSession)
+      new MissionDeckService(ctx, store, { cwdOf: cwdOfSession, contextOf, swarmStateDir: defaultSwarmStateDir() })
     } catch (error) {
       console.error('[mission-deck] Remote service unavailable; the sidebar panel will show a retry line:', error)
     }
