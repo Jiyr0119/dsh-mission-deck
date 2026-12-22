@@ -62,3 +62,24 @@ describe('/deck', () => {
     expect(result.text).toContain('会话')
   })
 })
+
+describe('/deck list and export', () => {
+  it('lists closed missions and exports Markdown from the same journal', async () => {
+    const store = await tempStore()
+    await store.append('s1', { v: 1, at: '2026-12-18T00:00:00.000Z', kind: 'mission/started', missionId: 'm-1', goal: 'first goal', acceptance: ['one'] })
+    await store.append('s1', { v: 1, at: '2026-12-18T00:00:02.000Z', kind: 'mission/closed', missionId: 'm-1', outcome: 'partial', summary: 'half' })
+    const command = createDeckCommand(store)
+
+    const list = await command.handler({ agent: { id: 's1' }, rawInput: 'list' })
+    expect(list.kind).toBe('success')
+    expect(list.text).toContain('partial')
+    expect(list.text).toContain('first goal')
+
+    const exported = await command.handler({ agent: { id: 's1' }, rawInput: 'export' })
+    expect(exported.kind).toBe('success')
+    expect(exported.text).toContain('# 任务 m-1')
+    expect(exported.text).toContain('部分交付')
+    expect(exported.text).toContain('## 结论')
+    expect(exported.text).toContain('half')
+  })
+})

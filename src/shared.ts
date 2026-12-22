@@ -10,7 +10,17 @@ export const PACKAGE_NAME = '@jiyr0119/dsh-mission-deck'
 /** Slash-command name (`/deck`), without the leading slash. */
 export const COMMAND_NAME = 'deck'
 
-/** Journal schema version written into every line and snapshot. */
+/** Right-sidebar tab kind handed to `sidebarRight.openTab`. */
+export const TAB_KIND = 'mission-deck'
+
+/** Typert Remote namespace of the Host panel service. */
+export const MISSION_NAMESPACE = 'mission'
+
+/**
+ * Journal schema version. v0.2 added close events and multi-mission payloads under the
+ * same version because every new field is optional for a v0.1 reader; a v0.1 journal is
+ * still a valid v0.2 journal.
+ */
 export const SCHEMA_VERSION = 1 as const
 
 /** Longest accepted mission goal, in UTF-16 code units. */
@@ -25,14 +35,23 @@ export const EVIDENCE_REF_MAX = 400
 /** Longest accepted free-text note attached to an evidence record. */
 export const NOTE_MAX = 800
 
+/** Longest accepted closing summary. */
+export const SUMMARY_MAX = 800
+
 /** Evidence kinds the Host accepts. `note` is a self-report and never counts as proof. */
 export const EVIDENCE_KINDS = ['test', 'file', 'commit', 'review', 'note'] as const
 
+/** How a mission was closed. `delivered` is only accepted when every criterion is covered. */
+export const OUTCOMES = ['delivered', 'partial', 'abandoned'] as const
+
 /** Tools whose result the chat card replaces. */
-export const CARD_TOOL_NAMES = ['mission_start', 'mission_evidence', 'mission_status'] as const
+export const CARD_TOOL_NAMES = ['mission_start', 'mission_evidence', 'mission_status', 'mission_close'] as const
 
 /** One accepted evidence kind. */
 export type EvidenceKind = (typeof EVIDENCE_KINDS)[number]
+
+/** How a mission ended. */
+export type MissionOutcome = (typeof OUTCOMES)[number]
 
 /** One acceptance criterion as it appears on the card. */
 export interface AcceptanceView {
@@ -68,6 +87,26 @@ export interface EvidenceView {
   readonly at: string
 }
 
+/** One past mission, as listed in the card's history footer. */
+export interface MissionSummary {
+  /** Mission id. */
+  readonly id: string
+  /** Frozen goal. */
+  readonly goal: string
+  /** Closed outcome, or null while open. */
+  readonly outcome: MissionOutcome | null
+  /** Whether the mission was closed. */
+  readonly closed: boolean
+  /** ISO-8601 creation time. */
+  readonly createdAt: string
+  /** ISO-8601 close time, or null. */
+  readonly closedAt: string | null
+  /** Criteria covered by fresh measured evidence. */
+  readonly covered: number
+  /** Total criteria. */
+  readonly total: number
+}
+
 /** One mission as the Host returns it to a tool result and the card renders it. */
 export interface MissionSnapshot {
   /** Journal schema version. */
@@ -78,8 +117,14 @@ export interface MissionSnapshot {
   readonly id: string
   /** The user's own words, frozen at start. */
   readonly goal: string
-  /** `active` until every criterion is covered by measured evidence. */
+  /** `delivered` once every criterion is covered by fresh measured evidence. */
   readonly status: 'active' | 'delivered'
+  /** Whether the mission was closed (and therefore cannot take more evidence). */
+  readonly closed: boolean
+  /** How it ended; null while open. */
+  readonly outcome: MissionOutcome | null
+  /** Close summary, or null. */
+  readonly summary: string | null
   /** ISO-8601 creation time. */
   readonly createdAt: string
   /** ISO-8601 time of the last journal entry. */
@@ -88,6 +133,8 @@ export interface MissionSnapshot {
   readonly acceptance: readonly AcceptanceView[]
   /** Evidence records, oldest first. */
   readonly evidence: readonly EvidenceView[]
+  /** Closed missions before this one, oldest first. */
+  readonly history: readonly MissionSummary[]
   /** Counts shown in the card footer and used by tests. */
   readonly counts: {
     readonly evidence: number
@@ -105,10 +152,14 @@ export function emptySnapshot(): MissionSnapshot {
     id: '',
     goal: '',
     status: 'active',
+    closed: false,
+    outcome: null,
+    summary: null,
     createdAt: '',
     updatedAt: '',
     acceptance: [],
     evidence: [],
+    history: [],
     counts: { evidence: 0, measured: 0, self: 0, stale: 0 },
   }
 }
@@ -130,18 +181,30 @@ export function parseSnapshot(text: string): MissionSnapshot | null {
     const record = value as Partial<MissionSnapshot>
     if (record.v !== SCHEMA_VERSION) return null
     if (!Array.isArray(record.acceptance) || !Array.isArray(record.evidence)) return null
-    return record as MissionSnapshot
+    return {
+      closed: false,
+      outcome: null,
+      summary: null,
+      history: [],
+      ...record,
+    } as MissionSnapshot
   } catch {
     return null
   }
+}
+
+/** Human label for one outcome or open state. */
+export function outcomeLabel(snapshot: MissionSnapshot): string {
+  if (!snapshot.closed) return snapshot.status === 'delivered' ? '待交付（可关闭）' : '进行中'
+  return snapshot.outcome === 'delivered' ? '已交付' : snapshot.outcome === 'partial' ? '部分交付' : '已放弃'
 }
 
 /** Text card used by `/deck status` and by hosts without the client card. */
 export function formatCard(snapshot: MissionSnapshot): string {
   if (snapshot.empty === true) return '这个会话还没有任务。用 `/deck <目标>` 或 `mission_start` 开一个。'
   const lines: string[] = []
-  const status = snapshot.status === 'delivered' ? '已交付' : '进行中'
-  lines.push(`任务 ${snapshot.id} · ${status}`)
+  lines.push(`任务 ${snapshot.id}`)
+  lines.push(`状态  ${outcomeLabel(snapshot)}${snapshot.closed && snapshot.summary !== null ? ` — ${snapshot.summary}` : ''}`)
   lines.push(`目标  ${snapshot.goal}`)
   lines.push('')
   lines.push(`验收  ${snapshot.acceptance.filter((item) => item.covered).length}/${snapshot.acceptance.length}`)
@@ -163,5 +226,64 @@ export function formatCard(snapshot: MissionSnapshot): string {
       lines.push(`  ${record.kind}  ${record.ref}${tip}${flag}`)
     }
   }
+  if (snapshot.history.length > 0) {
+    lines.push('')
+    lines.push(`历史  ${snapshot.history.length} 个已关闭任务`)
+    for (const item of snapshot.history) {
+      const outcome = item.outcome ?? 'unknown'
+      lines.push(`  ${item.id}  ${outcome}  ${item.covered}/${item.total}  ${item.goal}`)
+    }
+  }
   return lines.join('\n')
+}
+
+/**
+ * Markdown export of one mission card, suitable for a PR body or a handoff note.
+ * @param snapshot - the card snapshot.
+ * @returns a self-contained Markdown document.
+ */
+export function formatMarkdown(snapshot: MissionSnapshot): string {
+  if (snapshot.empty === true) return '# 任务卡\n\n这个会话还没有任务。\n'
+  const out: string[] = []
+  out.push(`# 任务 ${snapshot.id}`)
+  out.push('')
+  out.push(`**状态**：${outcomeLabel(snapshot)}`)
+  out.push('')
+  out.push(`**目标**：${snapshot.goal}`)
+  out.push('')
+  out.push('## 验收')
+  out.push('')
+  out.push('| 验收 | 覆盖 | 证据 |')
+  out.push('| --- | --- | --- |')
+  for (const item of snapshot.acceptance) {
+    const mark = item.covered ? '✅' : item.selfOnly ? '🟡 自述' : '⬜'
+    out.push(`| ${item.text.replace(/\|/gu, '\\|')} | ${mark} | ${item.evidence.join(', ').replace(/\|/gu, '\\|')} |`)
+  }
+  if (snapshot.evidence.length > 0) {
+    out.push('')
+    out.push('## 证据')
+    out.push('')
+    out.push('| 类型 | 引用 | 指纹 | 状态 |')
+    out.push('| --- | --- | --- | --- |')
+    for (const record of snapshot.evidence) {
+      const state = record.stale ? 'stale' : record.self ? '自述' : '实测'
+      out.push(`| ${record.kind} | ${record.ref.replace(/\|/gu, '\\|')} | ${record.tip ?? ''} | ${state} |`)
+    }
+  }
+  if (snapshot.summary !== null) {
+    out.push('')
+    out.push('## 结论')
+    out.push('')
+    out.push(snapshot.summary)
+  }
+  if (snapshot.history.length > 0) {
+    out.push('')
+    out.push('## 历史')
+    out.push('')
+    for (const item of snapshot.history) {
+      out.push(`- ${item.id} · ${item.outcome ?? 'open'} · ${item.covered}/${item.total} · ${item.goal}`)
+    }
+  }
+  out.push('')
+  return out.join('\n')
 }

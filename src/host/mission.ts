@@ -1,6 +1,10 @@
 /**
  * Mission replay: journal events in, one card out.
  *
+ * v0.2 replays every mission in the journal, because a conversation may close one
+ * mission and open the next. The chosen card is the open mission, or the latest closed
+ * one when nothing is open; earlier closed missions travel as `history`.
+ *
  * The replay is pure (no clock, no filesystem): the caller supplies the current HEAD and
  * the current time, which makes stale detection and timestamps testable. A mission's
  * status is derived, never stored: it is `delivered` only when every frozen criterion is
@@ -14,7 +18,9 @@ import {
   type AcceptanceView,
   type EvidenceKind,
   type EvidenceView,
+  type MissionOutcome,
   type MissionSnapshot,
+  type MissionSummary,
 } from '../shared'
 
 /** One evidence record recovered from the journal. */
@@ -47,14 +53,23 @@ export interface MissionState {
   readonly evidence: readonly EvidenceRecord[]
   /** Creation time. */
   readonly createdAt: string
-  /** Last event time. */
+  /** Last event time for this mission. */
   readonly updatedAt: string
   /** True once a close event was written. */
   readonly closed: boolean
+  /** Close time, or null. */
+  readonly closedAt: string | null
+  /** How it ended, or null while open. */
+  readonly outcome: MissionOutcome | null
+  /** Closing summary, or null. */
+  readonly summary: string | null
 }
 
 /** A short git-style sha. */
 const SHA = /^[0-9a-f]{7,40}$/iu
+
+/** Outcomes accepted from a journal; anything else is ignored. */
+const OUTCOMES: readonly string[] = ['delivered', 'partial', 'abandoned']
 
 /**
  * Whether one evidence record is stale against the current HEAD.
@@ -71,42 +86,70 @@ export function isStale(tip: string | null, head: string | null): boolean {
   return tip.toLowerCase() !== head.toLowerCase()
 }
 
+/** Mutable builder used while replaying; frozen into a MissionState at the end. */
+interface MissionBuilder {
+  id: string
+  goal: string
+  acceptance: string[]
+  evidence: EvidenceRecord[]
+  createdAt: string
+  updatedAt: string
+  closed: boolean
+  closedAt: string | null
+  outcome: MissionOutcome | null
+  summary: string | null
+}
+
 /**
- * Replay journal events into mission state.
- * @param events - parsed journal lines, in write order.
- * @returns the mission, or null when no `mission/started` event exists.
+ * Replay every mission in write order.
+ * @param events - parsed journal lines.
+ * @returns missions oldest first; empty when no `mission/started` event exists.
  */
-export function replay(events: readonly JournalEvent[]): MissionState | null {
-  let id: string | null = null
-  let goal = ''
-  let acceptance: string[] = []
-  let createdAt = ''
-  let updatedAt = ''
-  let closed = false
-  const evidence: EvidenceRecord[] = []
+export function replayAll(events: readonly JournalEvent[]): MissionState[] {
+  const byId = new Map<string, MissionBuilder>()
+  let latestOpen: MissionBuilder | null = null
+  let latest: MissionBuilder | null = null
 
   for (const event of events) {
-    updatedAt = event.at
-    if (event.kind === 'mission/started' && id === null) {
+    if (event.kind === 'mission/started') {
       if (typeof event.missionId !== 'string' || typeof event.goal !== 'string') continue
-      id = event.missionId
-      goal = event.goal
-      createdAt = event.at
+      if (byId.has(event.missionId)) continue
       const raw = event.acceptance
-      acceptance = Array.isArray(raw)
-        ? raw.filter((item): item is string => typeof item === 'string' && item.trim() !== '')
-        : []
+      const builder: MissionBuilder = {
+        id: event.missionId,
+        goal: event.goal,
+        acceptance: Array.isArray(raw)
+          ? raw.filter((item): item is string => typeof item === 'string' && item.trim() !== '')
+          : [],
+        evidence: [],
+        createdAt: event.at,
+        updatedAt: event.at,
+        closed: false,
+        closedAt: null,
+        outcome: null,
+        summary: null,
+      }
+      byId.set(builder.id, builder)
+      latestOpen = builder
+      latest = builder
       continue
     }
-    if (event.kind === 'mission/evidence' && id !== null) {
+
+    // Evidence and close events name their mission; a v0.1 line without the id attaches
+    // to the mission that was open when it was written, or to the latest one.
+    const named = typeof event.missionId === 'string' ? byId.get(event.missionId) : undefined
+    const target: MissionBuilder | undefined = named ?? latestOpen ?? latest ?? undefined
+    if (target === undefined) continue
+
+    if (event.kind === 'mission/evidence') {
       const raw = event.evidence
       if (typeof raw !== 'object' || raw === null) continue
       const record = raw as Record<string, unknown>
       const kind = record.kind
       if (typeof kind !== 'string' || !['test', 'file', 'commit', 'review', 'note'].includes(kind)) continue
       if (typeof record.ref !== 'string' || record.ref.trim() === '') continue
-      evidence.push({
-        id: typeof record.id === 'string' ? record.id : `e-${evidence.length + 1}`,
+      target.evidence.push({
+        id: typeof record.id === 'string' ? record.id : `e-${target.evidence.length + 1}`,
         kind: kind as EvidenceKind,
         ref: record.ref,
         tip: typeof record.tip === 'string' && record.tip.trim() !== '' ? record.tip.trim() : null,
@@ -116,23 +159,47 @@ export function replay(events: readonly JournalEvent[]): MissionState | null {
           : [],
         at: event.at,
       })
+      target.updatedAt = event.at
       continue
     }
-    if (event.kind === 'mission/closed' && id !== null) closed = true
+
+    if (event.kind === 'mission/closed') {
+      target.closed = true
+      target.closedAt = event.at
+      target.updatedAt = event.at
+      const outcome = event.outcome
+      target.outcome = typeof outcome === 'string' && OUTCOMES.includes(outcome) ? (outcome as MissionOutcome) : 'partial'
+      target.summary = typeof event.summary === 'string' && event.summary.trim() !== '' ? event.summary.trim() : null
+      if (latestOpen === target) latestOpen = null
+    }
   }
 
-  if (id === null) return null
-  return { id, goal, acceptance, evidence, createdAt, updatedAt, closed }
+  return [...byId.values()].map((builder) => ({ ...builder }))
 }
 
 /**
- * Project mission state into the card snapshot.
- * @param state - replayed state.
- * @param head - current HEAD sha, or null.
- * @param now - ISO-8601 timestamp used when state has no activity yet.
- * @returns the snapshot both the tool result and the card render.
+ * Replay the latest mission only.
+ * @param events - parsed journal lines.
+ * @returns the latest mission (open or closed), or null.
  */
-export function snapshotOf(state: MissionState, head: string | null, now: string): MissionSnapshot {
+export function replay(events: readonly JournalEvent[]): MissionState | null {
+  const all = replayAll(events)
+  return all.length === 0 ? null : all[all.length - 1]!
+}
+
+/**
+ * Project one mission's state into its card fields.
+ * @param state - replayed mission state.
+ * @param head - current HEAD sha, or null.
+ * @returns card fields shared by the snapshot and the history summary.
+ */
+function cardFields(state: MissionState, head: string | null): {
+  evidence: EvidenceView[]
+  acceptance: AcceptanceView[]
+  covered: number
+  status: MissionSnapshot['status']
+  counts: MissionSnapshot['counts']
+} {
   const evidence: EvidenceView[] = state.evidence.map((record) => ({
     id: record.id,
     kind: record.kind,
@@ -162,19 +229,89 @@ export function snapshotOf(state: MissionState, head: string | null, now: string
   const status: MissionSnapshot['status'] = acceptance.every((item) => item.covered) ? 'delivered' : 'active'
 
   return {
-    v: SCHEMA_VERSION,
-    id: state.id,
-    goal: state.goal,
-    status,
-    createdAt: state.createdAt,
-    updatedAt: state.updatedAt === '' ? now : state.updatedAt,
-    acceptance,
     evidence,
+    acceptance,
+    covered: acceptance.filter((item) => item.covered).length,
+    status,
     counts: {
       evidence: evidence.length,
       measured: measured.length,
       self: evidence.filter((record) => record.self).length,
       stale: evidence.filter((record) => record.stale).length,
     },
+  }
+}
+
+/**
+ * Project one mission into its history row.
+ * @param state - replayed mission state.
+ * @param head - current HEAD sha, or null.
+ * @returns the summary row.
+ */
+function summaryOf(state: MissionState, head: string | null): MissionSummary {
+  const fields = cardFields(state, head)
+  return {
+    id: state.id,
+    goal: state.goal,
+    outcome: state.outcome,
+    closed: state.closed,
+    createdAt: state.createdAt,
+    closedAt: state.closedAt,
+    covered: fields.covered,
+    total: state.acceptance.length,
+  }
+}
+
+/**
+ * Project replayed missions into the card snapshot.
+ *
+ * The chosen mission is the open one; when every mission is closed, the latest closed
+ * mission is shown. Earlier closed missions are listed in `history`.
+ * @param states - replayed missions, oldest first.
+ * @param head - current HEAD sha, or null.
+ * @param now - ISO-8601 timestamp used when state has no activity yet.
+ * @returns the snapshot both the tool result and the card render.
+ */
+export function snapshotOf(states: readonly MissionState[], head: string | null, now: string): MissionSnapshot {
+  if (states.length === 0) {
+    // Callers check emptiness first; this branch exists so the function is total.
+    return {
+      v: SCHEMA_VERSION,
+      empty: true,
+      id: '',
+      goal: '',
+      status: 'active',
+      closed: false,
+      outcome: null,
+      summary: null,
+      createdAt: '',
+      updatedAt: '',
+      acceptance: [],
+      evidence: [],
+      history: [],
+      counts: { evidence: 0, measured: 0, self: 0, stale: 0 },
+    }
+  }
+  const active = [...states].reverse().find((state) => !state.closed)
+  const chosen = active ?? states[states.length - 1]!
+  const fields = cardFields(chosen, head)
+  const history = states
+    .filter((state) => state.closed && state.id !== chosen.id)
+    .map((state) => summaryOf(state, head))
+
+  return {
+    v: SCHEMA_VERSION,
+    id: chosen.id,
+    goal: chosen.goal,
+    status: fields.status,
+    closed: chosen.closed,
+    outcome: chosen.outcome,
+    summary: chosen.summary,
+    createdAt: chosen.createdAt,
+    updatedAt: chosen.updatedAt === '' ? now : chosen.updatedAt,
+    acceptance: fields.acceptance,
+    evidence: fields.evidence,
+    history,
+    counts: fields.counts,
   }
 }

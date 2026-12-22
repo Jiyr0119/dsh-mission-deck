@@ -3,43 +3,53 @@
  * Smoke test for the built artifact.
  *
  * Imports `lib/index.js` (not `src/`), hands `apply()` a fake Cordis context that
- * captures exactly what the Host registers, and drives the three tools end to end. This
- * is the check that the *shipped* code works, not just the TypeScript sources.
+ * captures exactly what the Host registers, and drives the tools, the command and the
+ * system-prompt section end to end. This is the check that the *shipped* code works,
+ * not just the TypeScript sources.
  */
 import assert from 'node:assert/strict'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import plugin from '../lib/index.js'
+
+import { Context } from '@deepseek-ai/cordis'
+import plugin, { Config } from '../lib/index.js'
 
 const dir = await mkdtemp(join(tmpdir(), 'mission-deck-smoke-'))
 const tools = new Map()
 const commands = new Map()
+const sections = new Map()
 
-const ctx = {
-  inject(deps, callback) {
-    callback({
-      tools: {
-        register(tool) {
-          tools.set(tool.name, tool)
-          return () => tools.delete(tool.name)
-        },
-      },
-      commands: {
-        register(definition) {
-          commands.set(definition.name, definition)
-          return () => commands.delete(definition.name)
-        },
-      },
-    })
+const ctx = new Context()
+ctx.provide('tools', {
+  register(tool) {
+    tools.set(tool.name, tool)
+    return () => tools.delete(tool.name)
   },
-  effect() {},
-}
+})
+ctx.provide('commands', {
+  register(definition) {
+    commands.set(definition.name, definition)
+    return () => commands.delete(definition.name)
+  },
+})
+ctx.provide('systemPrompt', {
+  section(definition) {
+    sections.set(definition.name, definition)
+    return () => sections.delete(definition.name)
+  },
+})
 
-plugin.apply(ctx, { dataDir: { get: () => dir }, maxAcceptance: { get: () => 12 } })
+plugin.apply(ctx, Config({ dataDir: dir, maxAcceptance: 12 }))
+// ctx.inject callbacks run asynchronously once the provided services are visible
+await new Promise((resolve) => setTimeout(resolve, 50))
 
-assert.deepEqual([...tools.keys()].sort(), ['mission_evidence', 'mission_start', 'mission_status'])
+assert.deepEqual(
+  [...tools.keys()].sort(),
+  ['mission_close', 'mission_evidence', 'mission_start', 'mission_status'],
+)
 assert.deepEqual([...commands.keys()], ['deck'])
+assert.equal(sections.has('mission-deck:usage'), true)
 
 const sessionId = `smoke-${Date.now().toString(36)}`
 const exec = { agent: { id: sessionId } }
@@ -54,15 +64,16 @@ const started = await call('mission_start', {
 })
 assert.equal(started.snapshot.empty, undefined)
 assert.equal(started.snapshot.acceptance.length, 2)
-assert.equal(started.snapshot.status, 'active')
 
-const evidenced = await call('mission_evidence', {
+// delivered is refused until every criterion has measured evidence
+await assert.rejects(() => call('mission_close', { outcome: 'delivered' }), /acceptance 1, 2/u)
+
+const first = await call('mission_evidence', {
   kind: 'test',
   ref: 'node --test test/search.test.mjs',
   acceptance: [1],
 })
-assert.equal(evidenced.snapshot.acceptance[0].covered, true)
-assert.equal(evidenced.snapshot.counts.measured, 1)
+assert.equal(first.snapshot.acceptance[0].covered, true)
 
 const selfReport = await call('mission_evidence', {
   kind: 'note',
@@ -73,14 +84,43 @@ const selfReport = await call('mission_evidence', {
 assert.equal(selfReport.snapshot.acceptance[1].covered, false)
 assert.equal(selfReport.snapshot.acceptance[1].selfOnly, true)
 
+await assert.rejects(() => call('mission_close', { outcome: 'delivered' }), /acceptance 2/u)
+
+await call('mission_evidence', { kind: 'file', ref: 'README.md', acceptance: [2] })
+const closed = await call('mission_close', { outcome: 'delivered', summary: '验收全绿' })
+assert.equal(closed.snapshot.closed, true)
+assert.equal(closed.snapshot.outcome, 'delivered')
+assert.equal(closed.snapshot.summary, '验收全绿')
+
+const next = await call('mission_start', {
+  goal: 'smoke: 下一件事',
+  acceptance: ['一项'],
+})
+assert.notEqual(next.snapshot.id, closed.snapshot.id)
+assert.deepEqual(next.snapshot.history.map((item) => item.id), [closed.snapshot.id])
+assert.equal(next.snapshot.history[0].outcome, 'delivered')
+
 const status = await call('mission_status')
-assert.equal(status.snapshot.id, started.snapshot.id)
+assert.equal(status.snapshot.id, next.snapshot.id)
 
 const deck = commands.get('deck')
 const shown = await deck.handler({ agent: { id: sessionId }, rawInput: 'status' })
 assert.equal(shown.kind, 'success')
-assert.match(shown.text, /smoke: 把搜索延迟降到 200ms 内/u)
-assert.match(shown.text, /验收 {2}1\/2/u)
+assert.match(shown.text, /验收 {2}0\/1/u)
+
+const list = await deck.handler({ agent: { id: sessionId }, rawInput: 'list' })
+assert.match(list.text, /delivered/u)
+assert.match(list.text, /smoke: 把搜索延迟降到 200ms 内/u)
+
+const exported = await deck.handler({ agent: { id: sessionId }, rawInput: 'export' })
+assert.match(exported.text, /^# 任务 /u)
+assert.match(exported.text, /## 验收/u)
+
+// the panel channel: built service answers the same snapshot as the tools
+const service = ctx.get('mission')
+assert.equal(typeof service?.snapshot, 'function')
+const fromService = JSON.parse(await service.snapshot(sessionId, new AbortController().signal))
+assert.equal(fromService.id, next.snapshot.id)
 
 await rm(dir, { recursive: true, force: true })
-console.log('smoke ok: 3 tools + /deck registered; start → evidence → status → text card verified')
+console.log('smoke ok: 4 tools + /deck (status/list/export) + system-prompt nudge; start → evidence → close → next mission verified')

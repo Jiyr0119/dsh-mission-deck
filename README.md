@@ -1,12 +1,13 @@
 # Mission Deck
 
-> A session-level mission card for DeepSeek Harness: freeze acceptance criteria up front, record one receipt per delivery, mark evidence stale when HEAD moves.
+> A session-level mission card for DeepSeek Harness: freeze acceptance criteria up front, record one receipt per delivery, mark evidence stale when HEAD moves, and verify coverage before closing.
 
 The most expensive sentence in an agent session is "it's done". Mission Deck does not judge the work; it keeps the contract:
 
 1. **Freeze** — the goal (quoted from the user) and 1–12 acceptance criteria are written down and cannot be amended afterwards;
 2. **Receipts** — every delivery records one evidence row; measured kinds (`test`, `file`, `commit`, `review`) are shown separately from self-reports (`note`), and a fingerprint that no longer matches HEAD marks the row `stale`;
-3. **Read back** — `/deck status` or `mission_status` replays the card from the journal, so a broken conversation does not lose the contract.
+3. **Verified close** — `mission_close` only records `delivered` when every criterion is covered by fresh measured evidence; otherwise it refuses and asks for `partial` or `abandoned` with a reason;
+4. **Read back** — `/deck status`, `/deck export`, or the right-sidebar **Missions** panel replays the card from the journal; closed missions move into `history`.
 
 ## Install
 
@@ -20,23 +21,34 @@ or paste this repository in **Plugins → Add plugin**, then restart DSH.
 
 | Tool | What it does |
 |---|---|
-| `mission_start(goal, acceptance[])` | Opens a mission and freezes 1–12 criteria |
-| `mission_evidence(kind, ref, tip?, note?, acceptance?)` | Records one receipt; `note` is never proof |
+| `mission_start(goal, acceptance[])` | Opens a mission and freezes 1–12 criteria; one open mission per conversation |
+| `mission_evidence(kind, ref, tip?, note?, acceptance?)` | Records one receipt; `note` is never proof; a sha-like `tip` can go stale |
 | `mission_status()` | Returns the card as JSON, rendered as a card in chat |
+| `mission_close(outcome, summary?)` | Closes the mission; `delivered` requires full fresh coverage |
 
-`/deck status` prints the same card as text. Starting a mission is a tool call, not a command: say what you want delivered and the model calls `mission_start`.
+Commands: `/deck status` prints the text card, `/deck list` lists missions, `/deck export` writes Markdown, `/deck help` explains. Starting a mission is a tool call, not a command: say what you want delivered and the model calls `mission_start`.
+
+## Why the model actually uses it
+
+The plugin registers one short standing instruction through `systemPrompt.section` (about 200 characters): freeze before a multi-step task, record evidence as work lands, check `mission_status` before claiming completion, and close with an honest outcome. It appears once per session, not once per step.
+
+## Surfaces
+
+- **Chat card**: per-criterion `✓ / ~ / ○`, evidence kind and fingerprint, stale rows highlighted; after close, the outcome and summary are shown;
+- **Right-sidebar Missions panel** (v0.2): follows the current conversation, polls the Host journal every 2.5 s, read-only; a failed poll keeps the previous card and shows a retry line.
 
 ## Boundaries
 
 - Read-only ledger: no session mutation, no workspace writes, no network;
 - No orchestration: it does not spawn agents, merge code or create worktrees (that is swarm / tower territory);
 - Not a replacement for `goal` / `todo`: goal decides whether to keep running, todo decides the next step, Mission Deck only records delivery and proof;
-- The JSONL journal (`~/.dsh/mission-deck/*.jsonl`, mode `0600`) is a cache; the session log remains the source of truth.
+- The JSONL journal (`~/.dsh/mission-deck/*.jsonl`, mode `0600`) is a cache; the session log remains the source of truth;
+- The panel reads through the plugin's own Typert Remote namespace `mission`; its `sessionId` parameter is authorized per session by the gateway, and the service never enumerates sessions.
 
 ## Roadmap
 
-- v0.1 (current): three tools, `/deck status`, in-chat card;
-- v0.2: right-sidebar task list, manual stale review, Markdown export;
+- v0.1: three tools, `/deck status`, in-chat card;
+- **v0.2 (current)**: `mission_close`, mission history, `/deck list` + `/deck export`, right-sidebar Missions panel, system-prompt nudge;
 - v0.3: optional plan gate (`mission_plan` / `mission_verdict`, off by default);
 - v0.4: read-only adapters that fold swarm / tower / context state into the same card.
 

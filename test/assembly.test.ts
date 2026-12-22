@@ -26,6 +26,7 @@ describe('assembly identity', () => {
     expect(manifest.exports['./client']?.default).toBe('./lib/client.js')
     expect(manifest.dsh.client?.platform).toBe('web')
     expect(manifest.dsh.client?.inject).toContain('@deepseek-ai/dsh-client-ui-tool')
+    expect(manifest.dsh.client?.inject).toContain('@deepseek-ai/dsh-client-ui-sidebar-right')
   })
 
   it('quotes the scoped package name in the composition patch', () => {
@@ -44,7 +45,7 @@ describe('assembly identity', () => {
   it('registers a card for every tool it ships', () => {
     const source = read('src/client/index.tsx')
     for (const tool of CARD_TOOL_NAMES) expect(source).toContain('CARD_TOOL_NAMES')
-    expect(CARD_TOOL_NAMES).toEqual(['mission_start', 'mission_evidence', 'mission_status'])
+    expect(CARD_TOOL_NAMES).toEqual(['mission_start', 'mission_evidence', 'mission_status', 'mission_close'])
   })
 })
 

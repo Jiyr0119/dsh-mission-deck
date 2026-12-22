@@ -8,6 +8,10 @@ const snapshot: MissionSnapshot = {
   id: 'm-1',
   goal: '把搜索延迟降到 200ms 内',
   status: 'active',
+  closed: false,
+  outcome: null,
+  summary: null,
+  history: [],
   createdAt: '2026-12-18T00:00:00.000Z',
   updatedAt: '2026-12-18T00:00:01.000Z',
   acceptance: [

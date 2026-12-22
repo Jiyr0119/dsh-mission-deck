@@ -1,7 +1,7 @@
 {
   "name": "@jiyr0119/dsh-mission-deck",
-  "version": "0.1.0",
-  "description": "任务舱 — 会话语义级任务卡：冻结验收标准、记录实测证据、标出 stale。三个工具 + /deck status，不联网、不改会话。 | Mission Deck: freeze acceptance criteria, record evidence, mark stale — three tools and a read-only command.",
+  "version": "0.2.0",
+  "description": "任务舱 — 会话语义级任务卡：开任务冻结验收标准、每条交付记一条证据、HEAD 变了自动标 stale、关闭时校验覆盖；四个工具 + /deck + 右侧栏只读面板。不联网、不改会话。 | Mission Deck: freeze acceptance criteria, record receipts, go stale when HEAD moves, verify coverage on close — four tools, /deck, and a read-only sidebar panel.",
   "license": "MIT",
   "type": "module",
   "main": "lib/index.js",
@@ -42,7 +42,8 @@
     "task",
     "evidence",
     "验收",
-    "任务舱"
+    "任务舱",
+    "sidebar"
   ],
   "dsh": {
     "bundle": {
@@ -52,7 +53,9 @@
       "platform": "web",
       "inject": [
         "@deepseek-ai/dsh-client-locale",
-        "@deepseek-ai/dsh-client-ui-tool"
+        "@deepseek-ai/dsh-client-ui-tool",
+        "@deepseek-ai/dsh-client-ui-sidebar-right",
+        "@deepseek-ai/dsh-client-ui-renderer"
       ]
     }
   },
@@ -77,7 +80,8 @@
     "react-dom": "^19.3.1",
     "tsdown": "^0.22.14",
     "typescript": "^5.6.0",
-    "vitest": "^4.1.11"
+    "vitest": "^4.1.11",
+    "@deepseek-ai/dsh-typert-protocol": "0.3.0-rc.2"
   },
   "peerDependencies": {
     "@deepseek-ai/cordis": "~4.2.0",

@@ -18,6 +18,21 @@ import { MissionStore, defaultJournalDir } from './host/store'
 import { createTools, type MissionTool } from './host/tools'
 import { createDeckCommand } from './host/command'
 import { readField, type ConfigField } from './host/config'
+import { MissionDeckService } from './host/remote'
+
+/**
+ * Standing instruction that makes the ledger self-enforcing.
+ *
+ * Without it v0.1 depended on the model remembering to call the tools; with it every
+ * session is told, once, when a mission is expected. It is short on purpose: a long
+ * paragraph per request would cost more than the card saves.
+ */
+const USAGE_NUDGE = [
+  '任务舱（mission-deck）用法：用户交办多步骤、需要交付物或验收的任务时，先调用 mission_start 冻结目标与验收标准（验收不可后加）；',
+  '每完成一项可验证的工作就调用 mission_evidence（kind: test/file/commit/review 为实测，note 仅自述，不覆盖验收；带 tip 时会随 HEAD 变化标 stale）；',
+  '声称完成前调用 mission_status 确认每条验收都被新鲜实测证据覆盖；收尾调用 mission_close（delivered 需要全部覆盖，否则用 partial 或 abandoned 并写 summary）。',
+  '一句话能答完的问题不要开任务。',
+].join('')
 
 /** Resolved plugin settings. */
 export interface MissionDeckConfig {
@@ -46,6 +61,15 @@ export default {
     // testing `typeof` (a getter object is not a string and would silently fall back).
     const configured = readField(config.dataDir, '').trim()
     const store = new MissionStore(configured === '' ? defaultJournalDir() : configured)
+
+    // The panel channel: one unary method authorized by the gateway against the
+    // sessionId parameter. A duplicate mount (second copy of this bundle) throws on
+    // the namespace; the tools and command below still register.
+    try {
+      new MissionDeckService(ctx, store)
+    } catch (error) {
+      console.error('[mission-deck] Remote service unavailable; the sidebar panel will show a retry line:', error)
+    }
 
     try {
       ctx.inject(['tools'], (scope) => {
@@ -86,6 +110,23 @@ export default {
       })
     } catch (error) {
       console.error('[mission-deck] commands service unavailable; /deck is off:', error)
+    }
+
+    try {
+      ctx.inject(['systemPrompt'], (scope) => {
+        const systemPrompt = (scope as unknown as { systemPrompt?: { section?(definition: unknown): (() => void) | void } }).systemPrompt
+        if (systemPrompt?.section === undefined) return
+        const dispose = systemPrompt.section({ name: 'mission-deck:usage', order: 16000, text: USAGE_NUDGE })
+        ;(ctx as unknown as { effect(fn: () => void): void }).effect(() => () => {
+          try {
+            dispose?.()
+          } catch {
+            /* already gone */
+          }
+        })
+      })
+    } catch (error) {
+      console.error('[mission-deck] systemPrompt service unavailable; the usage nudge is off:', error)
     }
   },
 }

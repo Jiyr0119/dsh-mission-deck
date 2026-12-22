@@ -58,7 +58,7 @@ describe('mission_start', () => {
 
   it('refuses a second open mission in the same conversation', async () => {
     await run('mission_start', { goal: 'a', acceptance: ['x'] })
-    await expect(tool('mission_start').execute({ goal: 'b', acceptance: ['y'] }, exec)).rejects.toThrow(/already has mission/u)
+    await expect(tool('mission_start').execute({ goal: 'b', acceptance: ['y'] }, exec)).rejects.toThrow(/already has open mission/u)
   })
 
   it('rejects an empty goal and an empty acceptance list', async () => {
@@ -133,5 +133,39 @@ describe('mission_status', () => {
     const text = await fresh.find((candidate) => candidate.name === 'mission_status')?.execute({}, exec)
     const snapshot = parseSnapshot(String(text))
     expect(snapshot?.goal).toBe('g')
+  })
+})
+
+describe('mission_close', () => {
+  it('refuses delivered while a criterion lacks fresh measured evidence', async () => {
+    await run('mission_start', { goal: 'g', acceptance: ['one', 'two'] })
+    await run('mission_evidence', { kind: 'test', ref: 'run_1', tip: 'aaaaaaa', acceptance: [1] })
+    await expect(tool('mission_close').execute({ outcome: 'delivered' }, exec)).rejects.toThrow(/acceptance 2/u)
+  })
+
+  it('accepts delivered when every criterion is covered, then opens the next mission', async () => {
+    await run('mission_start', { goal: 'first', acceptance: ['one'] })
+    await run('mission_evidence', { kind: 'test', ref: 'run_1', tip: 'aaaaaaa', acceptance: [1] })
+    const closed = await run('mission_close', { outcome: 'delivered', summary: 'done in run_1' })
+    expect(closed.closed).toBe(true)
+    expect(closed.outcome).toBe('delivered')
+    expect(closed.summary).toBe('done in run_1')
+
+    const next = await run('mission_start', { goal: 'second', acceptance: ['two'] })
+    expect(next.id).not.toBe(closed.id)
+    expect(next.history.map((item) => item.id)).toEqual([closed.id])
+    expect(next.history[0]?.outcome).toBe('delivered')
+    expect(next.history[0]?.covered).toBe(1)
+  })
+
+  it('accepts partial and abandoned without coverage, and refuses evidence after close', async () => {
+    await run('mission_start', { goal: 'g', acceptance: ['one'] })
+    const closed = await run('mission_close', { outcome: 'abandoned', summary: 'superseded' })
+    expect(closed.outcome).toBe('abandoned')
+    await expect(tool('mission_evidence').execute({ kind: 'test', ref: 'x' }, exec)).rejects.toThrow(/closed/u)
+  })
+
+  it('refuses to close when nothing is open', async () => {
+    await expect(tool('mission_close').execute({ outcome: 'partial' }, exec)).rejects.toThrow(/no open mission/u)
   })
 })

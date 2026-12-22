@@ -41,11 +41,11 @@ export interface MissionTool {
     execute(args: unknown, exec: unknown): Promise<string>;
 }
 /**
- * Build the v0.1 tool set.
+ * Build the tool set.
  * @param store - journal used by every tool.
  * @param config - live settings.
  * @param options - test seams for HEAD, clock and session id.
- * @returns the three tools, in registration order.
+ * @returns the tools, in registration order.
  */
 export declare function createTools(store: MissionStore, config?: MissionToolsConfig, options?: MissionToolsOptions): MissionTool[];
 export {};

@@ -121,9 +121,30 @@ export function MissionCard(props: ToolviewProps): JSX.Element {
   if (snapshot.empty === true) {
     return <div style={{ fontSize: 12, color: COLORS.muted, padding: '4px 2px' }}>{t('card.empty')}</div>
   }
+  return <MissionCardView snapshot={snapshot} t={t} />
+}
 
-  const delivered = snapshot.status === 'delivered'
+/** Props of the snapshot-only card view shared by the chat card and the panel. */
+export interface MissionCardViewProps {
+  /** Snapshot to render; `empty` is filtered by the caller. */
+  readonly snapshot: MissionSnapshot
+  /** Localized string lookup. */
+  readonly t: (key: string) => string
+}
+
+/**
+ * Render the card body from one snapshot.
+ * @param props - snapshot and translate seat.
+ * @returns the card.
+ */
+export function MissionCardView({ snapshot, t }: MissionCardViewProps): JSX.Element {
   const covered = snapshot.acceptance.filter((item) => item.covered).length
+  const statusKey = snapshot.closed
+    ? snapshot.outcome === 'delivered' ? 'status.delivered' : snapshot.outcome === 'partial' ? 'status.partial' : 'status.abandoned'
+    : snapshot.status === 'delivered' ? 'status.delivered' : 'status.active'
+  const statusTone = snapshot.closed
+    ? snapshot.outcome === 'delivered' ? 'green' : snapshot.outcome === 'partial' ? 'amber' : 'red'
+    : snapshot.status === 'delivered' ? 'green' : 'neutral'
 
   return (
     <div style={{
@@ -145,8 +166,14 @@ export function MissionCard(props: ToolviewProps): JSX.Element {
             {snapshot.id} · {t('card.frozen')}
           </div>
         </div>
-        <Chip tone={delivered ? 'green' : 'neutral'}>{delivered ? t('status.delivered') : t('status.active')}</Chip>
+        <Chip tone={statusTone}>{t(statusKey)}</Chip>
       </div>
+
+      {snapshot.closed && snapshot.summary !== null && (
+        <div style={{ fontSize: 12, color: COLORS.muted, borderLeft: `2px solid ${COLORS.line}`, paddingLeft: 8 }}>
+          {snapshot.summary}
+        </div>
+      )}
 
       <div>
         <div style={{ fontSize: 10.5, letterSpacing: '.06em', color: COLORS.faint, marginBottom: 3 }}>
@@ -164,6 +191,16 @@ export function MissionCard(props: ToolviewProps): JSX.Element {
             </span>
           </div>
           {snapshot.evidence.slice(-6).map((record) => <EvidenceRow key={record.id} record={record} t={t} />)}
+        </div>
+      )}
+
+      {snapshot.history.length > 0 && (
+        <div style={{ fontSize: 10.5, color: COLORS.faint, display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+          {snapshot.history.map((item) => (
+            <span key={item.id} style={{ fontFamily: MONO }}>
+              {item.id} · {item.outcome ?? 'closed'} · {item.covered}/{item.total}
+            </span>
+          ))}
         </div>
       )}
     </div>

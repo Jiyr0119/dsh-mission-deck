@@ -1,6 +1,10 @@
 /**
  * Mission replay: journal events in, one card out.
  *
+ * v0.2 replays every mission in the journal, because a conversation may close one
+ * mission and open the next. The chosen card is the open mission, or the latest closed
+ * one when nothing is open; earlier closed missions travel as `history`.
+ *
  * The replay is pure (no clock, no filesystem): the caller supplies the current HEAD and
  * the current time, which makes stale detection and timestamps testable. A mission's
  * status is derived, never stored: it is `delivered` only when every frozen criterion is
@@ -9,7 +13,7 @@
  * @module @jiyr0119/dsh-mission-deck/host/mission
  */
 import type { JournalEvent } from './store';
-import { type EvidenceKind, type MissionSnapshot } from '../shared';
+import { type EvidenceKind, type MissionOutcome, type MissionSnapshot } from '../shared';
 /** One evidence record recovered from the journal. */
 export interface EvidenceRecord {
     /** Stable id. */
@@ -39,10 +43,16 @@ export interface MissionState {
     readonly evidence: readonly EvidenceRecord[];
     /** Creation time. */
     readonly createdAt: string;
-    /** Last event time. */
+    /** Last event time for this mission. */
     readonly updatedAt: string;
     /** True once a close event was written. */
     readonly closed: boolean;
+    /** Close time, or null. */
+    readonly closedAt: string | null;
+    /** How it ended, or null while open. */
+    readonly outcome: MissionOutcome | null;
+    /** Closing summary, or null. */
+    readonly summary: string | null;
 }
 /**
  * Whether one evidence record is stale against the current HEAD.
@@ -55,16 +65,25 @@ export interface MissionState {
  */
 export declare function isStale(tip: string | null, head: string | null): boolean;
 /**
- * Replay journal events into mission state.
- * @param events - parsed journal lines, in write order.
- * @returns the mission, or null when no `mission/started` event exists.
+ * Replay every mission in write order.
+ * @param events - parsed journal lines.
+ * @returns missions oldest first; empty when no `mission/started` event exists.
+ */
+export declare function replayAll(events: readonly JournalEvent[]): MissionState[];
+/**
+ * Replay the latest mission only.
+ * @param events - parsed journal lines.
+ * @returns the latest mission (open or closed), or null.
  */
 export declare function replay(events: readonly JournalEvent[]): MissionState | null;
 /**
- * Project mission state into the card snapshot.
- * @param state - replayed state.
+ * Project replayed missions into the card snapshot.
+ *
+ * The chosen mission is the open one; when every mission is closed, the latest closed
+ * mission is shown. Earlier closed missions are listed in `history`.
+ * @param states - replayed missions, oldest first.
  * @param head - current HEAD sha, or null.
  * @param now - ISO-8601 timestamp used when state has no activity yet.
  * @returns the snapshot both the tool result and the card render.
  */
-export declare function snapshotOf(state: MissionState, head: string | null, now: string): MissionSnapshot;
+export declare function snapshotOf(states: readonly MissionState[], head: string | null, now: string): MissionSnapshot;

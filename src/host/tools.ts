@@ -1,11 +1,13 @@
 /**
- * The three tools v0.1 ships.
+ * The four tools v0.2 ships.
  *
  * Deliberate limits:
  * - `mission_start` freezes the goal and acceptance criteria; nothing can add a
  *   criterion later, so `delivered` cannot be reached by moving the line.
  * - `mission_evidence` accepts a `tip` (a commit or file fingerprint). Only a sha-like
  *   tip can go stale, and `note` is always a self-report: it never covers a criterion.
+ * - `mission_close` refuses `delivered` while any criterion lacks fresh measured
+ *   evidence, so closing is a claim the ledger can check.
  * - `mission_status` reads the journal only; there is no in-memory mission state to
  *   drift from what was persisted.
  *
@@ -21,12 +23,15 @@ import {
   EVIDENCE_REF_MAX,
   GOAL_MAX,
   NOTE_MAX,
+  OUTCOMES,
+  SUMMARY_MAX,
   emptySnapshot,
   encodeSnapshot,
   type EvidenceKind,
+  type MissionOutcome,
 } from '../shared'
-import { MissionStore, type JournalEvent } from './store'
-import { replay, snapshotOf } from './mission'
+import { MissionStore } from './store'
+import { replayAll, snapshotOf, type MissionState } from './mission'
 import { readField, type ConfigField } from './config'
 
 /** Settings the tools read on every call. */
@@ -90,6 +95,11 @@ function textArg(value: unknown, field: string, max: number): string {
   return text
 }
 
+/** The open mission, or undefined when every mission is closed. */
+function openMission(states: readonly MissionState[]): MissionState | undefined {
+  return [...states].reverse().find((state) => !state.closed)
+}
+
 /** One tool definition, typed loosely because the platform's tool types are injected. */
 export interface MissionTool {
   readonly name: string
@@ -100,11 +110,11 @@ export interface MissionTool {
 }
 
 /**
- * Build the v0.1 tool set.
+ * Build the tool set.
  * @param store - journal used by every tool.
  * @param config - live settings.
  * @param options - test seams for HEAD, clock and session id.
- * @returns the three tools, in registration order.
+ * @returns the tools, in registration order.
  */
 export function createTools(
   store: MissionStore,
@@ -122,12 +132,15 @@ export function createTools(
     await store.append(sessionId, { v: 1, at: now().toISOString(), ...event })
   }
 
+  const readStates = async (sessionId: string): Promise<MissionState[]> => replayAll((await store.read(sessionId)).events)
+
   const start: MissionTool = {
     name: 'mission_start',
     description:
       'Open a mission in this conversation: freeze the user\'s goal and 1-12 acceptance criteria before doing any work. '
       + 'The criteria cannot be added to later, so "delivered" cannot be reached by moving the line. '
-      + 'Returns a mission card snapshot (JSON). Call it only when the user asked for a multi-step deliverable; a one-line answer needs no mission.',
+      + 'A conversation has at most one open mission; close it with mission_close before starting the next. '
+      + 'Call it only when the user asked for a multi-step deliverable; a one-line answer needs no mission.',
     parameters: {
       type: 'object',
       additionalProperties: false,
@@ -157,11 +170,10 @@ export function createTools(
         .slice(0, maxAcceptance())
       if (acceptance.length === 0) throw new Error('acceptance needs at least one criterion')
 
-      const { events } = await store.read(sessionId)
-      const existing = replay(events)
-      if (existing !== null && !existing.closed) {
+      const open = openMission(await readStates(sessionId))
+      if (open !== undefined) {
         throw new Error(
-          `this conversation already has mission ${existing.id}; inspect it with mission_status instead of opening a second one`,
+          `this conversation already has open mission ${open.id}; close it with mission_close or inspect it with mission_status before opening another`,
         )
       }
 
@@ -173,9 +185,9 @@ export function createTools(
         goal,
         acceptance,
       })
-      const state = replay(await store.read(sessionId).then((read) => read.events))
-      if (state === null) throw new Error('mission journal did not replay after start')
-      return encodeSnapshot(snapshotOf(state, await head(), now().toISOString()))
+      const states = await readStates(sessionId)
+      if (states.length === 0) throw new Error('mission journal did not replay after start')
+      return encodeSnapshot(snapshotOf(states, await head(), now().toISOString()))
     },
   }
 
@@ -226,16 +238,21 @@ export function createTools(
       const tip = input.tip === undefined ? null : textArg(input.tip, 'tip', 120)
       const note = input.note === undefined ? null : textArg(input.note, 'note', NOTE_MAX)
 
-      const { events } = await store.read(sessionId)
-      const state = replay(events)
-      if (state === null) throw new Error('no mission in this conversation; call mission_start first')
-      if (state.closed) throw new Error(`mission ${state.id} is closed; start a new one`)
+      const states = await readStates(sessionId)
+      const open = openMission(states)
+      if (open === undefined) {
+        throw new Error(
+          states.length === 0
+            ? 'no mission in this conversation; call mission_start first'
+            : `mission ${states[states.length - 1]!.id} is closed; call mission_start to open a new one`,
+        )
+      }
 
       const covered = Array.isArray(input.acceptance)
         ? input.acceptance.map((item) => {
             if (typeof item !== 'number' || !Number.isInteger(item)) throw new Error('acceptance ids must be integers')
-            if (item < 1 || item > state.acceptance.length) {
-              throw new Error(`acceptance id ${item} is outside 1..${state.acceptance.length}`)
+            if (item < 1 || item > open.acceptance.length) {
+              throw new Error(`acceptance id ${item} is outside 1..${open.acceptance.length}`)
             }
             return item
           })
@@ -243,8 +260,9 @@ export function createTools(
 
       await append(sessionId, {
         kind: 'mission/evidence',
+        missionId: open.id,
         evidence: {
-          id: `e-${state.evidence.length + 1}`,
+          id: `e-${open.evidence.length + 1}`,
           kind: kind as EvidenceKind,
           ref,
           tip,
@@ -252,8 +270,7 @@ export function createTools(
           acceptance: covered,
         },
       })
-      const next = replay(await store.read(sessionId).then((read) => read.events))
-      if (next === null) throw new Error('mission journal did not replay after evidence')
+      const next = await readStates(sessionId)
       return encodeSnapshot(snapshotOf(next, await head(), now().toISOString()))
     },
   }
@@ -262,17 +279,76 @@ export function createTools(
     name: 'mission_status',
     description:
       'Read the mission card for this conversation: frozen criteria, which are covered by measured evidence, and which evidence has gone stale. '
+      + 'Returns the open mission (or the latest closed one when every mission is closed), with earlier closed missions under `history`. '
       + 'Returns an empty snapshot (JSON) when no mission was started here. Call it before claiming a task is done.',
     parameters: { type: 'object', additionalProperties: false, properties: {} },
     output: textOutput,
     async execute(_args, exec): Promise<string> {
       const sessionId = sessionOf(exec, options.sessionId)
-      const { events } = await store.read(sessionId)
-      const state = replay(events)
-      if (state === null) return encodeSnapshot(emptySnapshot())
-      return encodeSnapshot(snapshotOf(state, await head(), now().toISOString()))
+      const states = await readStates(sessionId)
+      if (states.length === 0) return encodeSnapshot(emptySnapshot())
+      return encodeSnapshot(snapshotOf(states, await head(), now().toISOString()))
     },
   }
 
-  return [start, evidence, status]
+  const close: MissionTool = {
+    name: 'mission_close',
+    description:
+      'Close the open mission with an outcome. `delivered` is refused unless every acceptance criterion is covered by fresh measured evidence; '
+      + 'use `partial` (some criteria unmet) or `abandoned` (stopped) and say why in `summary`. After closing, mission_start opens the next mission. '
+      + 'Returns the closed card snapshot (JSON).',
+    parameters: {
+      type: 'object',
+      additionalProperties: false,
+      required: ['outcome'],
+      properties: {
+        outcome: {
+          type: 'string',
+          enum: [...OUTCOMES],
+          description: 'delivered = every criterion covered by fresh measured evidence; partial = some unmet; abandoned = stopped without delivery.',
+        },
+        summary: {
+          type: 'string',
+          description: `Optional closing note (what was delivered, what was left), at most ${SUMMARY_MAX} characters.`,
+        },
+      },
+    },
+    output: textOutput,
+    async execute(args, exec): Promise<string> {
+      const input = (args ?? {}) as Record<string, unknown>
+      const sessionId = sessionOf(exec, options.sessionId)
+      const outcome = input.outcome
+      if (typeof outcome !== 'string' || !(OUTCOMES as readonly string[]).includes(outcome)) {
+        throw new Error(`outcome must be one of ${OUTCOMES.join(', ')}`)
+      }
+      const summary = input.summary === undefined ? null : textArg(input.summary, 'summary', SUMMARY_MAX)
+
+      const states = await readStates(sessionId)
+      const open = openMission(states)
+      if (open === undefined) throw new Error('no open mission in this conversation')
+
+      const currentHead = await head()
+      const snapshot = snapshotOf(states, currentHead, now().toISOString())
+      if (outcome === 'delivered') {
+        const missing = snapshot.acceptance.filter((item) => !item.covered)
+        if (missing.length > 0) {
+          throw new Error(
+            `cannot close as delivered: acceptance ${missing.map((item) => item.id).join(', ')} `
+            + 'lacks fresh measured evidence (a note is not proof); use partial or abandoned instead',
+          )
+        }
+      }
+
+      await append(sessionId, {
+        kind: 'mission/closed',
+        missionId: open.id,
+        outcome: outcome as MissionOutcome,
+        ...summary === null ? {} : { summary },
+      })
+      const next = await readStates(sessionId)
+      return encodeSnapshot(snapshotOf(next, currentHead, now().toISOString()))
+    },
+  }
+
+  return [start, evidence, status, close]
 }

@@ -9,8 +9,8 @@
  *
  * @module @jiyr0119/dsh-mission-deck/host/command
  */
-import { formatCard } from '../shared'
-import { replay, snapshotOf } from './mission'
+import { formatCard, formatMarkdown } from '../shared'
+import { replayAll, snapshotOf } from './mission'
 import type { MissionStore } from './store'
 
 /** The two outcomes a command handler may return. */
@@ -31,6 +31,8 @@ export interface DeckCommand {
 const USAGE = [
   '任务舱命令：',
   '  /deck status   查看当前会话的任务卡（验收、证据、stale）',
+  '  /deck list     列出本会话的历史任务（含已关闭）',
+  '  /deck export   把任务卡导出为 Markdown',
   '  /deck help     显示这段说明',
   '',
   '开始任务不用命令：直接在对话里说你要交付什么，模型会调用 mission_start 冻结目标与验收标准。',
@@ -45,7 +47,7 @@ export function createDeckCommand(store: MissionStore): DeckCommand {
   return {
     name: 'deck',
     description: 'Show this conversation\'s mission card: frozen acceptance criteria and the evidence behind them',
-    input: { hint: 'status | help' },
+    input: { hint: 'status | list | export | help' },
     async handler(invocation): Promise<CommandResult> {
       const sessionId = invocation.agent?.id
       if (typeof sessionId !== 'string' || sessionId === '') {
@@ -53,11 +55,14 @@ export function createDeckCommand(store: MissionStore): DeckCommand {
       }
       const request = invocation.rawInput.trim()
       if (request === '' || request === 'help') return { kind: 'success', text: USAGE }
-      if (request === 'status') {
+      if (request === 'status' || request === 'export' || request === 'list') {
         const { events } = await store.read(sessionId)
-        const state = replay(events)
-        if (state === null) return { kind: 'success', text: '这个会话还没有任务。' }
-        return { kind: 'success', text: formatCard(snapshotOf(state, null, new Date().toISOString())) }
+        const states = replayAll(events)
+        if (states.length === 0) return { kind: 'success', text: '这个会话还没有任务。' }
+        const snapshot = snapshotOf(states, null, new Date().toISOString())
+        if (request === 'export') return { kind: 'success', text: formatMarkdown(snapshot) }
+        if (request === 'list') return { kind: 'success', text: formatList(states) }
+        return { kind: 'success', text: formatCard(snapshot) }
       }
       return {
         kind: 'error',
@@ -65,4 +70,17 @@ export function createDeckCommand(store: MissionStore): DeckCommand {
       }
     },
   }
+}
+
+/** Compact one-line-per-mission list. */
+function formatList(states: readonly { id: string, goal: string, closed: boolean, outcome: string | null, acceptance: readonly string[], evidence: readonly { acceptance: readonly number[], kind: string }[] }[]): string {
+  const lines: string[] = ['本会话的任务（旧 → 新）：']
+  for (const state of states) {
+    const covered = state.acceptance.map((_, index) => index + 1)
+      .filter((id) => state.evidence.some((record) => record.kind !== 'note' && record.acceptance.includes(id)))
+      .length
+    const label = state.closed ? (state.outcome ?? 'closed') : '进行中'
+    lines.push(`  ${state.id}  ${label}  ${covered}/${state.acceptance.length}  ${state.goal}`)
+  }
+  return lines.join('\n')
 }
