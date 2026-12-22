@@ -4,6 +4,9 @@
 
 ### Added
 
+- DSH plugin family cross-links: README (GitHub + npm) lists the five sibling plugins with GitHub and npm links; the market detail docs carry the same footer; guarded by tests. CI and tag-driven Trusted Publishing workflows added; `bugs` metadata added.
+- `docs/COMPARISON.md` / `docs/COMPARISON.zh.md`: how this differs from `dsh-tower`, and what is worth borrowing next.
+
 - `mission_close(outcome, summary?)`: closes the open mission. `delivered` is refused unless every acceptance criterion is covered by fresh measured evidence; `partial` / `abandoned` carry a summary instead.
 - Mission history: a conversation may close a mission and open the next; closed missions travel under `history` on the card and in `/deck list`.
 - `/deck list` and `/deck export` (Markdown card for PR bodies / handoff notes).

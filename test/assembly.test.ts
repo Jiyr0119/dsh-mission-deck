@@ -61,3 +61,30 @@ describe('snapshot wire format', () => {
     expect(formatCard(emptySnapshot())).toContain('还没有任务')
   })
 })
+
+describe('DSH plugin family cross-links', () => {
+  const slugs = [
+    'dsh-workspace-explorer', 'dsh-git-review', 'dsh-service-console',
+    'dsh-write-gate', 'dsh-plugin-starter', 'dsh-mission-deck',
+  ]
+
+  it('README lists every other plugin in the family with GitHub links', () => {
+    const readme = read('README.zh.md')
+    expect(readme).toContain('<!-- family:start -->')
+    for (const slug of slugs.filter((s) => s !== 'dsh-mission-deck')) {
+      expect(readme).toContain(`https://github.com/Jiyr0119/${slug}`)
+      expect(readme).toContain(`https://www.npmjs.com/package/@jiyr0119/${slug}`)
+    }
+    expect(readme).not.toContain('https://github.com/Jiyr0119/dsh-mission-deck) ·')
+  })
+
+  it('plugin detail docs carry the family links footer', () => {
+    for (const file of ['docs/DETAIL.zh.md', 'docs/DETAIL.md']) {
+      const doc = read(file)
+      expect(doc).toContain('<!-- family-links:start -->')
+      for (const slug of slugs.filter((s) => s !== 'dsh-mission-deck')) {
+        expect(doc).toContain(`https://github.com/Jiyr0119/${slug}`)
+      }
+    }
+  })
+})
