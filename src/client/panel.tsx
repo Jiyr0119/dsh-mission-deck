@@ -43,6 +43,8 @@ export function MissionPanel(props: PanelProps): JSX.Element {
   const snapshotRef = useRef(props.snapshot)
   snapshotRef.current = props.snapshot
   const alive = useRef(true)
+  const sessionRef = useRef(sessionId)
+  sessionRef.current = sessionId
   const [state, setState] = useState<ViewState>({ phase: 'idle' })
 
   const load = useCallback(async (): Promise<void> => {
@@ -50,9 +52,12 @@ export function MissionPanel(props: PanelProps): JSX.Element {
       setState({ phase: 'idle' })
       return
     }
+    const target = sessionId
     setState((previous) => previous.snapshot === undefined ? { phase: 'loading' } : previous)
-    const outcome = await snapshotRef.current(sessionId)
-    if (!alive.current) return
+    const outcome = await snapshotRef.current(target)
+    // A slow read for the previous session must never overwrite the card of the
+    // session the tab now points at.
+    if (!alive.current || sessionRef.current !== target) return
     if (outcome.ok) setState({ phase: 'ready', snapshot: outcome.snapshot })
     else setState((previous) => previous.snapshot === undefined ? { phase: 'error', error: outcome.error } : { phase: 'ready', snapshot: previous.snapshot, error: outcome.error })
   }, [sessionId])
@@ -85,12 +90,13 @@ export function MissionPanel(props: PanelProps): JSX.Element {
           type="button"
           onClick={refresh}
           aria-label={t('panel.refresh')}
-          style={{ fontSize: 11.5, color: 'var(--dsw-alias-text-secondary, #98a1b2)', background: 'transparent', border: '1px solid var(--dsw-alias-border-secondary, rgba(255,255,255,.1))', borderRadius: 7, padding: '3px 9px', cursor: 'pointer' }}
+          style={{ fontSize: 11.5, color: 'var(--dsw-alias-text-secondary, #98a1b2)', background: 'transparent', border: '1px solid var(--dsw-alias-border-secondary, rgba(255,255,255,.1))', borderRadius: 7, padding: '5px 10px', minHeight: 26, cursor: 'pointer' }}
         >
           {t('panel.refresh')}
         </button>
       </div>
 
+      <div aria-live="polite" aria-busy={state.phase === 'loading'} style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
       {!session && (
         <p style={{ fontSize: 12.5, color: 'var(--dsw-alias-text-secondary, #98a1b2)', margin: 0 }}>
           {t('panel.noSession')}
@@ -125,9 +131,10 @@ export function MissionPanel(props: PanelProps): JSX.Element {
 
       {state.error !== undefined && state.snapshot !== undefined && (
         <p style={{ fontSize: 11, color: 'var(--dsw-alias-state-warning-primary, #e6b450)', margin: 0 }}>
-          {t('panel.staleRead')}：{state.error}
+          {t('panel.staleRead')}: {state.error}
         </p>
       )}
+      </div>
     </div>
   )
 }

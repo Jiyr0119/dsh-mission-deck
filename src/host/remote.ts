@@ -39,14 +39,17 @@ export async function missionSnapshotText(store: MissionStore, sessionId: string
 /** Host half of the panel channel. */
 export class MissionDeckService extends TypertRemoteService {
   private readonly store: MissionStore
+  private readonly cwdOf: (sessionId: string) => string | null
 
   /**
    * @param ctx - owning Cordis context.
    * @param store - journal this service reads.
+   * @param cwdOf - working directory of a session, when its live Agent is known.
    */
-  constructor(ctx: Context, store: MissionStore) {
+  constructor(ctx: Context, store: MissionStore, cwdOf: (sessionId: string) => string | null = () => null) {
     super(ctx, MISSION_NAMESPACE)
     this.store = store
+    this.cwdOf = cwdOf
   }
 
   /**
@@ -58,6 +61,7 @@ export class MissionDeckService extends TypertRemoteService {
   @Remote
   async snapshot(sessionId: string, signal: AbortSignal): Promise<string> {
     signal.throwIfAborted()
-    return missionSnapshotText(this.store, sessionId, await headOf())
+    const cwd = typeof sessionId === 'string' ? this.cwdOf(sessionId) : null
+    return missionSnapshotText(this.store, sessionId, await headOf(cwd ?? process.cwd()))
   }
 }

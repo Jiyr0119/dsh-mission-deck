@@ -1,33 +1,40 @@
-# 任务舱 · 设计说明（v0.1）
+# 任务舱 · 设计说明（v0.2）
 
 ## 为什么是「合同」而不是「面板」
 
-DSH 里已经有 goal（自动续跑）和 todo（下一步做什么），没有的是**交付合同**：当初说好交付什么、拿什么证明、证据什么时候过期。任务舱只补这一块。
+DSH 里已经有 goal（自动续跑）和 todo（下一步做什么），没有的是**交付合同**：当初说好交付什么、拿什么证明、证据什么时候过期、结束时要满足什么才能叫「交付」。任务舱只补这一块。
 
 ## 数据流
 
 ```
-model ──mission_start/evidence──► 会话日志（事实源）
-                                      │
-                                      ▼
-                              JSONL 缓存（0600）
-                                      │
-                                      ▼
-                    snapshot（JSON）──► 聊天卡片 / /deck status
+model ──mission_start/evidence/close──► 本会话 journal（JSONL，0600）
+                                              │
+                    ┌─────────────────────────┴──────────────────────┐
+                    ▼                                                ▼
+       工具返回 snapshot（JSON）                      右侧栏面板 mission.snapshot(sessionId)
+                    │                                                │
+                    ▼                                                ▼
+             聊天内卡片（toolview）                         面板卡片（2.5s 轮询）
 ```
 
-- 工具只写 JSONL，不持有内存状态；`mission_status` 每次从日志重放。
+- 工具只读写 journal；`mission_status` 每次从日志重放，没有内存状态可漂移。
 - 重放是纯函数：HEAD 与时钟由调用方注入，因此 stale 与时间戳可测。
-- 缓存丢一行不会让工具失败：读时跳过并计数。
+- 同一会话允许多个任务，但**同时只有一个进行中**；历史任务在 `history`。
+- 缓存坏一行不会让工具失败：读时跳过并计数。
 
-## 状态
+## 状态与词表
 
-只有两个派生状态：
+| 条件 | 标签 |
+|---|---|
+| 未关闭，验收未全覆盖 | 进行中 / In progress |
+| 未关闭，验收全覆盖 | 待确认交付 / Ready to close |
+| 已关闭，outcome=delivered | 已交付 / Delivered |
+| 已关闭，outcome=partial | 部分交付 / Partially delivered |
+| 已关闭，outcome=abandoned | 已放弃 / Abandoned |
 
-- `active`：至少一条验收没有被**新鲜实测证据**覆盖；
-- `delivered`：全部覆盖。
+`mission_close(delivered)` 要求每条验收都被**新鲜实测证据**覆盖；否则工具拒绝并列出缺口。`partial` / `abandoned` 不要求覆盖，但建议写 `summary`。
 
-`blocked` 留给 v0.3（需要显式的阻塞原因码），v0.1 不假装有。
+验收项的三种未覆盖原因分别显示：`~ 自述`（只有 note）、`! 证据已过期`（有实测但全 stale）、`○ 无证据`。
 
 ## 证据
 
@@ -39,17 +46,24 @@ model ──mission_start/evidence──► 会话日志（事实源）
 | `review` | 是 | 带 sha 型 `tip` 时可 |
 | `note` | 否（自述） | 否 |
 
-stale 判定：`tip` 形如 7–40 位十六进制、且与当前 `git rev-parse --short HEAD` 不同。非仓库环境不做 stale 判定（没有 HEAD 可比）。
+stale 判定：`tip` 形如 7–40 位十六进制，且与当前完整 HEAD sha **既非前缀也非被包含**时标 stale；因此短 sha、完整 sha 都能正确比较。head 取自当前会话工作目录（活跃会话）、面板冷会话回退宿主 cwd；非仓库环境不做 stale 判定（`head=null` 时一律按新鲜处理——这是已知边界）。
+
+## 系统提示
+
+`ctx.systemPrompt.section({ name: 'mission-deck:usage', order: 16000 })`，约 190 字，会话级常驻一次：多步任务先冻结验收、可验证一步就记证据、声称完成前查 `mission_status`、收尾 `mission_close`（delivered 需全覆盖，否则 partial/abandoned）。一句话能答的问题不要开任务。
 
 ## 安全
 
-- 目录 `0700`、文件 `0600`；
-- 会话 id 经过白名单化，无法用路径穿越写到目录外；
-- 不读取其他会话、不跨会话探测；
-- 命令只读；工具只写本会话 journal。
+- 目录 `0700`、文件 `0600`；每次追加都会收紧已存在文件的权限；
+- 会话 id 只保留 `[A-Za-z0-9._-]` 并加 12 位 sha256 后缀，避免清洗碰撞与路径穿越；
+- 面板 Remote 的参数名是 `sessionId`，由网关按会话授权；服务不枚举会话、不接受路径；
+- 命令只读；工具只追加本会话 journal；
+- 进程内按文件串行化读取-追加，避免两个 open mission 或重复 evidence id。
 
 ## 已知限制
 
-- 只识别 sha 型指纹，文件哈希需要调用方自己生成并保证前后可比；
-- 没有「关闭任务」工具（v0.2 加），因此结束的任务只能靠新会话重新开；
-- 卡片一次最多展示最近 6 条证据，完整记录在 journal 与 `/deck status` 里。
+- 只识别 sha 型指纹；没有 `tip` 的证据永远不会 stale（模型省略 tip 即可绕过 stale，delivered 仍可通过）；
+- 无 tip 证据在非 git 目录下同样不会被判 stale；
+- `/deck` 文本输出目前是中文；
+- 工具不强制模型调用；靠常驻提示与空卡提示，不靠拦截；
+- 卡片一次最多展示最近 6 条证据，完整记录在 journal 与 `/deck status`。

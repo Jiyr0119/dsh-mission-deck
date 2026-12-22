@@ -26,7 +26,7 @@ or paste this repository in **Plugins → Add plugin**, then restart DSH.
 | `mission_status()` | Returns the card as JSON, rendered as a card in chat |
 | `mission_close(outcome, summary?)` | Closes the mission; `delivered` requires full fresh coverage |
 
-Commands: `/deck status` prints the text card, `/deck list` lists missions, `/deck export` writes Markdown, `/deck help` explains. Starting a mission is a tool call, not a command: say what you want delivered and the model calls `mission_start`.
+Commands: `/deck status` prints the text card, `/deck list` lists missions, `/deck export` writes Markdown, `/deck help` explains. Starting a mission is a tool call, not a command: say what you want delivered and the model (following the standing nudge) calls `mission_start`; if it does not, ask it to open a Mission Deck task.
 
 ## Why the model actually uses it
 
@@ -39,11 +39,16 @@ The plugin registers one short standing instruction through `systemPrompt.sectio
 
 ## Boundaries
 
-- Read-only ledger: no session mutation, no workspace writes, no network;
+- Read-only ledger: no session mutation, no workspace writes, no network; the only write is this conversation's journal (`0600`);
 - No orchestration: it does not spawn agents, merge code or create worktrees (that is swarm / tower territory);
 - Not a replacement for `goal` / `todo`: goal decides whether to keep running, todo decides the next step, Mission Deck only records delivery and proof;
-- The JSONL journal (`~/.dsh/mission-deck/*.jsonl`, mode `0600`) is a cache; the session log remains the source of truth;
-- The panel reads through the plugin's own Typert Remote namespace `mission`; its `sessionId` parameter is authorized per session by the gateway, and the service never enumerates sessions.
+- The JSONL journal (`~/.dsh/mission-deck/<sessionId>-<hash>.jsonl`, mode `0600`; `dataDir` overrides the directory) is the plugin's only ledger; the session log keeps every tool call, but the card is not rebuilt from it — deleting the journal loses the card history;
+- The panel reads through the plugin's own Typert Remote namespace `mission`; its `sessionId` parameter is authorized per session by the gateway, and the service never enumerates sessions;
+- Stale checks read HEAD from the session's working directory for a live session, falling back to the Host cwd; outside a git repository no stale check runs.
+
+## What if the model does not call the tools?
+
+The plugin does not force tool calls. Two things make it likely: a ~190-character standing instruction, and a card that stays visibly empty when evidence is missing. An empty card is itself a signal; `/deck status` always answers.
 
 ## Roadmap
 

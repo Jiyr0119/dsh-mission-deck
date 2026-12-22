@@ -65,6 +65,8 @@ export interface AcceptanceView {
   readonly evidence: readonly string[]
   /** True when the only coverage is a self-report (`note`). */
   readonly selfOnly: boolean
+  /** True when measured evidence exists but every piece of it is stale. */
+  readonly expired: boolean
 }
 
 /** One evidence record as it appears on the card. */
@@ -194,14 +196,15 @@ export function parseSnapshot(text: string): MissionSnapshot | null {
 }
 
 /** Human label for one outcome or open state. */
+/** Human label for the card state, shared by the text card, the list and tests. */
 export function outcomeLabel(snapshot: MissionSnapshot): string {
-  if (!snapshot.closed) return snapshot.status === 'delivered' ? '待交付（可关闭）' : '进行中'
+  if (!snapshot.closed) return snapshot.status === 'delivered' ? '待确认交付' : '进行中'
   return snapshot.outcome === 'delivered' ? '已交付' : snapshot.outcome === 'partial' ? '部分交付' : '已放弃'
 }
 
 /** Text card used by `/deck status` and by hosts without the client card. */
 export function formatCard(snapshot: MissionSnapshot): string {
-  if (snapshot.empty === true) return '这个会话还没有任务。用 `/deck <目标>` 或 `mission_start` 开一个。'
+  if (snapshot.empty === true) return '这个会话还没有任务。直接说要交付什么，模型会调用 mission_start 开一个。'
   const lines: string[] = []
   lines.push(`任务 ${snapshot.id}`)
   lines.push(`状态  ${outcomeLabel(snapshot)}${snapshot.closed && snapshot.summary !== null ? ` — ${snapshot.summary}` : ''}`)
@@ -209,12 +212,14 @@ export function formatCard(snapshot: MissionSnapshot): string {
   lines.push('')
   lines.push(`验收  ${snapshot.acceptance.filter((item) => item.covered).length}/${snapshot.acceptance.length}`)
   for (const item of snapshot.acceptance) {
-    const mark = item.covered ? '✓' : item.selfOnly ? '~' : '○'
+    const mark = item.covered ? '✓' : item.expired ? '!' : item.selfOnly ? '~' : '○'
     const tail = item.covered
       ? item.evidence.join(', ')
-      : item.selfOnly
-        ? '自述，无实测'
-        : '无证据'
+      : item.expired
+        ? '证据已过期（stale）'
+        : item.selfOnly
+          ? '自述，无实测'
+          : '无证据'
     lines.push(`  ${mark} ${item.text}  [${tail}]`)
   }
   if (snapshot.evidence.length > 0) {
@@ -256,7 +261,7 @@ export function formatMarkdown(snapshot: MissionSnapshot): string {
   out.push('| 验收 | 覆盖 | 证据 |')
   out.push('| --- | --- | --- |')
   for (const item of snapshot.acceptance) {
-    const mark = item.covered ? '✅' : item.selfOnly ? '🟡 自述' : '⬜'
+    const mark = item.covered ? '✅' : item.expired ? '🟠 已过期' : item.selfOnly ? '🟡 自述' : '⬜'
     out.push(`| ${item.text.replace(/\|/gu, '\\|')} | ${mark} | ${item.evidence.join(', ').replace(/\|/gu, '\\|')} |`)
   }
   if (snapshot.evidence.length > 0) {

@@ -26,7 +26,7 @@ dsh plugin --profile desktop add @jiyr0119/dsh-mission-deck
 | `mission_status()` | 读回任务卡（JSON，聊天里渲染成卡片，面板用同一份数据） |
 | `mission_close(outcome, summary?)` | 关闭任务；`delivered` 需全部覆盖，否则报错让你改用 `partial` / `abandoned` |
 
-命令：`/deck status` 打印文本卡片，`/deck list` 列出历史任务，`/deck export` 导出 Markdown，`/deck help` 看说明。**开始任务不用命令**：直接说要交付什么，模型会调 `mission_start`。
+命令：`/deck status` 打印文本卡片，`/deck list` 列出历史任务，`/deck export` 导出 Markdown，`/deck help` 看说明。**开始任务不用命令**：直接说要交付什么，模型（按常驻提示）会调 `mission_start`；如果它没调，直接说「用任务舱开一个任务」即可。
 
 ## 它怎么让模型「自觉」
 
@@ -39,18 +39,23 @@ dsh plugin --profile desktop add @jiyr0119/dsh-mission-deck
 
 ## 边界
 
-- 只读账本：不改会话、不写工作区、不联网；
+- 只读账本：不改会话、不写工作区、不联网；唯一的写是本会话的 journal（`0600`）；
 - 不做编排：不拉子 agent、不合并代码、不做 worktree（那是 swarm / tower 的地盘）；
 - 不替代 goal / todo：goal 管「要不要继续跑」，todo 管「下一步做什么」，任务舱只管「交付与证据」；
-- 日志 `~/.dsh/mission-deck/*.jsonl`（`0600`）是**缓存**，事实源是会话日志；缓存丢了可以重放；
-- 面板走插件自己的 Typert Remote 命名空间 `mission`，参数名 `sessionId` 由网关按会话授权，不枚举会话。
+- 日志 `~/.dsh/mission-deck/*.jsonl`（`0600`）是**本插件唯一的账本**；会话日志里保留了每次工具调用的原文，但任务卡不会自动从会话日志重建——删掉 journal 即丢历史；
+- 面板走插件自己的 Typert Remote 命名空间 `mission`，参数名 `sessionId` 由网关按会话授权，不枚举会话；
+- stale 的 HEAD 取当前会话的工作目录（活跃会话）或宿主 cwd（冷会话回退），非 git 目录不做 stale 判定。
 
 ## 数据
 
 | 内容 | 位置 |
 |---|---|
-| 任务日志 | `<DSH_HOME>/mission-deck/<会话 id>.jsonl`（默认 `~/.dsh/mission-deck/`） |
+| 任务日志 | `<DSH_HOME>/mission-deck/<会话 id>-<hash>.jsonl`（默认 `~/.dsh/mission-deck/`）；可用配置 `dataDir` 覆盖 |
 | 权限 | 目录 `0700`、文件 `0600` |
+
+## 模型不调用怎么办
+
+插件不强制工具调用。它做了两件事把概率压低：约 190 字的常驻系统提示，以及一张摆在会话里的卡——漏记就露出来。模型仍然不调，卡就是空的；空卡本身就是信号，`/deck status` 随时可查。
 
 ## 路线图
 

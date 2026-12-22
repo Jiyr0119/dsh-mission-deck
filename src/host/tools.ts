@@ -50,6 +50,18 @@ export interface MissionToolsOptions {
   readonly now?: () => Date
   /** Session id of the caller, when the platform's exec object is unavailable. */
   readonly sessionId?: () => string
+  /** Working directory of the calling session; falls back to `process.cwd()`. */
+  readonly cwd?: (exec: unknown) => Promise<string | null>
+}
+
+/** In-process serialization per journal file, so read-modify-append cannot interleave. */
+const LOCKS = new Map<string, Promise<unknown>>()
+
+function withLock<T>(key: string, run: () => Promise<T>): Promise<T> {
+  const previous = LOCKS.get(key) ?? Promise.resolve()
+  const next = previous.then(run, run)
+  LOCKS.set(key, next.catch(() => undefined))
+  return next
 }
 
 /** Tool result text is JSON; `render` turns it into one text block. */
@@ -67,7 +79,7 @@ const textOutput = {
  */
 export function headOf(cwd: string = process.cwd()): Promise<string | null> {
   return new Promise((resolve) => {
-    execFile('git', ['rev-parse', '--short', 'HEAD'], { cwd, timeout: 800, encoding: 'utf8' }, (error, stdout) => {
+    execFile('git', ['rev-parse', 'HEAD'], { cwd, timeout: 2000, encoding: 'utf8' }, (error, stdout) => {
       if (error !== null) {
         resolve(null)
         return
@@ -121,7 +133,15 @@ export function createTools(
   config: MissionToolsConfig = {},
   options: MissionToolsOptions = {},
 ): MissionTool[] {
-  const head = options.head ?? (() => headOf())
+  const head = options.head ?? (async (exec?: unknown) => {
+    let cwd: string | null = null
+    try {
+      cwd = options.cwd === undefined ? null : await options.cwd(exec)
+    } catch {
+      cwd = null
+    }
+    return headOf(cwd ?? process.cwd())
+  })
   const now = options.now ?? (() => new Date())
   const maxAcceptance = (): number => {
     const configured = readField(config.maxAcceptance, ACCEPTANCE_MAX)
@@ -165,29 +185,35 @@ export function createTools(
       const sessionId = sessionOf(exec, options.sessionId)
       const goal = textArg(input.goal, 'goal', GOAL_MAX)
       if (!Array.isArray(input.acceptance)) throw new Error('acceptance must be an array of strings')
-      const acceptance = input.acceptance
-        .map((item) => textArg(item, 'acceptance item', 200))
-        .slice(0, maxAcceptance())
+      const acceptance = input.acceptance.map((item) => textArg(item, 'acceptance item', 200))
       if (acceptance.length === 0) throw new Error('acceptance needs at least one criterion')
-
-      const open = openMission(await readStates(sessionId))
-      if (open !== undefined) {
-        throw new Error(
-          `this conversation already has open mission ${open.id}; close it with mission_close or inspect it with mission_status before opening another`,
-        )
+      const limit = maxAcceptance()
+      if (acceptance.length > limit) {
+        throw new Error(`acceptance has ${acceptance.length} items; this profile allows at most ${limit}`)
       }
 
-      const at = now()
-      const id = `m-${at.getTime().toString(36)}-${Math.floor(Math.random() * 1296).toString(36).padStart(2, '0')}`
-      await append(sessionId, {
-        kind: 'mission/started',
-        missionId: id,
-        goal,
-        acceptance,
+      return withLock(store.fileFor(sessionId), async () => {
+        const open = openMission(await readStates(sessionId))
+        if (open !== undefined) {
+          throw new Error(
+            `this conversation already has open mission ${open.id}; close it with mission_close or inspect it with mission_status before opening another`,
+          )
+        }
+
+        const at = now()
+        let id = ''
+        let states: MissionState[] = []
+        for (let attempt = 0; attempt < 3; attempt += 1) {
+          id = `m-${at.getTime().toString(36)}-${Math.floor(Math.random() * 1296).toString(36).padStart(2, '0')}`
+          states = await readStates(sessionId)
+          if (states.some((state) => state.id === id)) continue
+          await append(sessionId, { kind: 'mission/started', missionId: id, goal, acceptance })
+          states = await readStates(sessionId)
+          if (states.some((state) => state.id === id)) break
+        }
+        if (!states.some((state) => state.id === id)) throw new Error('could not allocate a unique mission id')
+        return encodeSnapshot(snapshotOf(states, await head(exec), now().toISOString()))
       })
-      const states = await readStates(sessionId)
-      if (states.length === 0) throw new Error('mission journal did not replay after start')
-      return encodeSnapshot(snapshotOf(states, await head(), now().toISOString()))
     },
   }
 
@@ -195,8 +221,8 @@ export function createTools(
     name: 'mission_evidence',
     description:
       'Record one piece of evidence against the open mission. A measured kind (test, file, commit, review) can cover acceptance criteria; '
-      + '`note` is a self-report and never counts as proof. Pass `tip` with the commit or file fingerprint the evidence was produced at, '
-      + 'so it is marked stale once the tree moves. Returns the updated card snapshot (JSON).',
+      + '`note` is a self-report and never counts as proof. Pass `tip` with the short git commit sha the evidence was produced at; '
+      + 'once HEAD moves past it the record is marked stale and stops covering its criteria. Returns the updated card snapshot (JSON).',
     parameters: {
       type: 'object',
       additionalProperties: false,
@@ -213,7 +239,7 @@ export function createTools(
         },
         tip: {
           type: 'string',
-          description: 'Optional fingerprint (short git sha or file hash) this evidence was produced at; enables stale detection.',
+          description: 'Optional commit fingerprint: a short (7-40 hex) git sha this evidence was produced at. Evidence whose sha no longer equals HEAD is marked stale.',
         },
         note: {
           type: 'string',
@@ -238,6 +264,7 @@ export function createTools(
       const tip = input.tip === undefined ? null : textArg(input.tip, 'tip', 120)
       const note = input.note === undefined ? null : textArg(input.note, 'note', NOTE_MAX)
 
+      return withLock(store.fileFor(sessionId), async () => {
       const states = await readStates(sessionId)
       const open = openMission(states)
       if (open === undefined) {
@@ -271,7 +298,8 @@ export function createTools(
         },
       })
       const next = await readStates(sessionId)
-      return encodeSnapshot(snapshotOf(next, await head(), now().toISOString()))
+      return encodeSnapshot(snapshotOf(next, await head(exec), now().toISOString()))
+      })
     },
   }
 
@@ -287,7 +315,7 @@ export function createTools(
       const sessionId = sessionOf(exec, options.sessionId)
       const states = await readStates(sessionId)
       if (states.length === 0) return encodeSnapshot(emptySnapshot())
-      return encodeSnapshot(snapshotOf(states, await head(), now().toISOString()))
+      return encodeSnapshot(snapshotOf(states, await head(exec), now().toISOString()))
     },
   }
 
@@ -323,11 +351,13 @@ export function createTools(
       }
       const summary = input.summary === undefined ? null : textArg(input.summary, 'summary', SUMMARY_MAX)
 
+      return withLock(store.fileFor(sessionId), async () => {
       const states = await readStates(sessionId)
       const open = openMission(states)
       if (open === undefined) throw new Error('no open mission in this conversation')
+      if (open.acceptance.length === 0) throw new Error('the open mission has no acceptance criteria; refused to close it as delivered')
 
-      const currentHead = await head()
+      const currentHead = await head(exec)
       const snapshot = snapshotOf(states, currentHead, now().toISOString())
       if (outcome === 'delivered') {
         const missing = snapshot.acceptance.filter((item) => !item.covered)
@@ -347,6 +377,7 @@ export function createTools(
       })
       const next = await readStates(sessionId)
       return encodeSnapshot(snapshotOf(next, currentHead, now().toISOString()))
+      })
     },
   }
 

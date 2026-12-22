@@ -26,11 +26,13 @@ export declare function missionSnapshotText(store: MissionStore, sessionId: stri
 /** Host half of the panel channel. */
 export declare class MissionDeckService extends TypertRemoteService {
     private readonly store;
+    private readonly cwdOf;
     /**
      * @param ctx - owning Cordis context.
      * @param store - journal this service reads.
+     * @param cwdOf - working directory of a session, when its live Agent is known.
      */
-    constructor(ctx: Context, store: MissionStore);
+    constructor(ctx: Context, store: MissionStore, cwdOf?: (sessionId: string) => string | null);
     /**
      * Read one conversation's mission card.
      * @param sessionId - target session, authorized by the gateway.

@@ -18,9 +18,14 @@ afterEach(async () => {
 
 describe('journal stem', () => {
   it('keeps safe ids and neutralizes path characters', () => {
-    expect(journalStem('abc-123_X.Y')).toBe('abc-123_X.Y')
-    expect(journalStem('../../etc/passwd')).toBe('.._.._etc_passwd')
-    expect(journalStem('')).toBe('anonymous')
+    expect(journalStem('abc-123_X.Y')).toMatch(/^abc-123_X\.Y-[0-9a-f]{12}$/u)
+    expect(journalStem('../../etc/passwd')).toMatch(/^\.\._\.\._etc_passwd-[0-9a-f]{12}$/u)
+    expect(journalStem('')).toMatch(/^anonymous-[0-9a-f]{12}$/u)
+  })
+
+  it('keeps ids that sanitize to the same prefix on separate files', () => {
+    expect(journalStem('a/b')).not.toBe(journalStem('a_b'))
+    expect(journalStem('x'.repeat(200))).not.toBe(journalStem('x'.repeat(201)))
   })
 })
 

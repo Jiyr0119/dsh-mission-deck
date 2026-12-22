@@ -72,7 +72,7 @@ describe('/deck list and export', () => {
 
     const list = await command.handler({ agent: { id: 's1' }, rawInput: 'list' })
     expect(list.kind).toBe('success')
-    expect(list.text).toContain('partial')
+    expect(list.text).toContain('部分交付')
     expect(list.text).toContain('first goal')
 
     const exported = await command.handler({ agent: { id: 's1' }, rawInput: 'export' })

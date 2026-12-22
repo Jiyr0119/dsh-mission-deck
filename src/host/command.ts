@@ -9,8 +9,9 @@
  *
  * @module @jiyr0119/dsh-mission-deck/host/command
  */
-import { formatCard, formatMarkdown } from '../shared'
-import { replayAll, snapshotOf } from './mission'
+import { formatCard, formatMarkdown, outcomeLabel } from '../shared'
+import { replayAll, snapshotOf, type MissionState } from './mission'
+import { headOf } from './tools'
 import type { MissionStore } from './store'
 
 /** The two outcomes a command handler may return. */
@@ -59,9 +60,10 @@ export function createDeckCommand(store: MissionStore): DeckCommand {
         const { events } = await store.read(sessionId)
         const states = replayAll(events)
         if (states.length === 0) return { kind: 'success', text: '这个会话还没有任务。' }
-        const snapshot = snapshotOf(states, null, new Date().toISOString())
+        const head = await headOf()
+        const snapshot = snapshotOf(states, head, new Date().toISOString())
         if (request === 'export') return { kind: 'success', text: formatMarkdown(snapshot) }
-        if (request === 'list') return { kind: 'success', text: formatList(states) }
+        if (request === 'list') return { kind: 'success', text: formatList(states, head) }
         return { kind: 'success', text: formatCard(snapshot) }
       }
       return {
@@ -72,15 +74,13 @@ export function createDeckCommand(store: MissionStore): DeckCommand {
   }
 }
 
-/** Compact one-line-per-mission list. */
-function formatList(states: readonly { id: string, goal: string, closed: boolean, outcome: string | null, acceptance: readonly string[], evidence: readonly { acceptance: readonly number[], kind: string }[] }[]): string {
+/** Compact one-line-per-mission list, with coverage computed against the same HEAD. */
+function formatList(states: readonly MissionState[], head: string | null): string {
   const lines: string[] = ['本会话的任务（旧 → 新）：']
   for (const state of states) {
-    const covered = state.acceptance.map((_, index) => index + 1)
-      .filter((id) => state.evidence.some((record) => record.kind !== 'note' && record.acceptance.includes(id)))
-      .length
-    const label = state.closed ? (state.outcome ?? 'closed') : '进行中'
-    lines.push(`  ${state.id}  ${label}  ${covered}/${state.acceptance.length}  ${state.goal}`)
+    const snapshot = snapshotOf([state], head, new Date().toISOString())
+    const covered = snapshot.acceptance.filter((item) => item.covered).length
+    lines.push(`  ${state.id}  ${outcomeLabel(snapshot)}  ${covered}/${state.acceptance.length}  ${state.goal}`)
   }
   return lines.join('\n')
 }

@@ -67,14 +67,14 @@ function Chip({ children, tone = 'neutral' }: { children: ReactNode, tone?: 'neu
 
 /** One acceptance row. */
 function AcceptanceRow({ item, t }: { item: MissionSnapshot['acceptance'][number], t: (key: string) => string }): JSX.Element {
-  const mark = item.covered ? '✓' : item.selfOnly ? '~' : '○'
-  const color = item.covered ? COLORS.green : item.selfOnly ? COLORS.amber : COLORS.faint
-  const tail = item.covered ? item.evidence.join(', ') : item.selfOnly ? t('card.self') : t('card.noEvidence')
+  const mark = item.covered ? '✓' : item.expired ? '!' : item.selfOnly ? '~' : '○'
+  const color = item.covered ? COLORS.green : item.expired || item.selfOnly ? COLORS.amber : COLORS.faint
+  const tail = item.covered ? item.evidence.join(', ') : item.expired ? t('card.expired') : item.selfOnly ? t('card.self') : t('card.noEvidence')
   return (
     <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '3px 0', fontSize: 12.5 }}>
       <span style={{ color, width: 12, flex: 'none', textAlign: 'center' }}>{mark}</span>
-      <span style={{ color: item.covered ? COLORS.muted : COLORS.text, flex: 1, minWidth: 0 }}>{item.text}</span>
-      <span style={{ fontFamily: MONO, fontSize: 10.5, color }}>{tail}</span>
+      <span style={{ color: item.covered ? COLORS.muted : COLORS.text, flex: 1, minWidth: 60, overflowWrap: 'anywhere' }}>{item.text}</span>
+      <span style={{ fontFamily: MONO, fontSize: 10.5, color, maxWidth: '46%', flexShrink: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{tail}</span>
     </div>
   )
 }
@@ -141,7 +141,7 @@ export function MissionCardView({ snapshot, t }: MissionCardViewProps): JSX.Elem
   const covered = snapshot.acceptance.filter((item) => item.covered).length
   const statusKey = snapshot.closed
     ? snapshot.outcome === 'delivered' ? 'status.delivered' : snapshot.outcome === 'partial' ? 'status.partial' : 'status.abandoned'
-    : snapshot.status === 'delivered' ? 'status.delivered' : 'status.active'
+    : snapshot.status === 'delivered' ? 'status.ready' : 'status.active'
   const statusTone = snapshot.closed
     ? snapshot.outcome === 'delivered' ? 'green' : snapshot.outcome === 'partial' ? 'amber' : 'red'
     : snapshot.status === 'delivered' ? 'green' : 'neutral'

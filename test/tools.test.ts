@@ -65,6 +65,11 @@ describe('mission_start', () => {
     await expect(tool('mission_start').execute({ goal: '  ', acceptance: ['x'] }, exec)).rejects.toThrow(/goal/u)
     await expect(tool('mission_start').execute({ goal: 'g', acceptance: [] }, exec)).rejects.toThrow(/at least one/u)
   })
+
+  it('refuses more criteria than the profile allows instead of dropping the extras', async () => {
+    const many = Array.from({ length: 13 }, (_, index) => `item ${index + 1}`)
+    await expect(tool('mission_start').execute({ goal: 'g', acceptance: many }, exec)).rejects.toThrow(/at most 12/u)
+  })
 })
 
 describe('mission_evidence', () => {

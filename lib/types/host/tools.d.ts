@@ -15,6 +15,8 @@ export interface MissionToolsOptions {
     readonly now?: () => Date;
     /** Session id of the caller, when the platform's exec object is unavailable. */
     readonly sessionId?: () => string;
+    /** Working directory of the calling session; falls back to `process.cwd()`. */
+    readonly cwd?: (exec: unknown) => Promise<string | null>;
 }
 /** Tool result text is JSON; `render` turns it into one text block. */
 declare const textOutput: {

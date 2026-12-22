@@ -15,9 +15,9 @@ const snapshot: MissionSnapshot = {
   createdAt: '2026-12-18T00:00:00.000Z',
   updatedAt: '2026-12-18T00:00:01.000Z',
   acceptance: [
-    { id: 1, text: 'p95 < 200ms', covered: true, evidence: ['run_18'], selfOnly: false },
-    { id: 2, text: 'README 更新', covered: false, evidence: ['自述'], selfOnly: true },
-    { id: 3, text: '47 个测试全绿', covered: false, evidence: [], selfOnly: false },
+    { id: 1, text: 'p95 < 200ms', covered: true, evidence: ['run_18'], selfOnly: false, expired: false },
+    { id: 2, text: 'README 更新', covered: false, evidence: ['自述'], selfOnly: true, expired: false },
+    { id: 3, text: '47 个测试全绿', covered: false, evidence: [], selfOnly: false, expired: false },
   ],
   evidence: [
     { id: 'e-1', kind: 'test', ref: 'node --test test/search.test.mjs', tip: 'aaaaaaa', note: null, self: false, stale: false, at: '2026-12-18T00:00:01.000Z' },

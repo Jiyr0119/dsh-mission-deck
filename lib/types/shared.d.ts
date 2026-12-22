@@ -49,6 +49,8 @@ export interface AcceptanceView {
     readonly evidence: readonly string[];
     /** True when the only coverage is a self-report (`note`). */
     readonly selfOnly: boolean;
+    /** True when measured evidence exists but every piece of it is stale. */
+    readonly expired: boolean;
 }
 /** One evidence record as it appears on the card. */
 export interface EvidenceView {
@@ -135,6 +137,7 @@ export declare function encodeSnapshot(snapshot: MissionSnapshot): string;
  */
 export declare function parseSnapshot(text: string): MissionSnapshot | null;
 /** Human label for one outcome or open state. */
+/** Human label for the card state, shared by the text card, the list and tests. */
 export declare function outcomeLabel(snapshot: MissionSnapshot): string;
 /** Text card used by `/deck status` and by hosts without the client card. */
 export declare function formatCard(snapshot: MissionSnapshot): string;

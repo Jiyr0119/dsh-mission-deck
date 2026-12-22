@@ -20,6 +20,14 @@
 ### Fixed
 
 - Volatile settings (`dataDir`) are read through the field getter; the earlier `typeof === 'string'` check silently fell back to the default directory.
+- Review fixes (four-agent audit): `/deck status|list|export` now compute HEAD so stale evidence is not shown as covered; stale measured evidence is shown as "证据已过期" instead of "自述"; one state vocabulary shared by card, text card and list (`进行中` / `待确认交付` / `已交付` / `部分交付` / `已放弃`).
+- `tip` is compared as a prefix of the **full** HEAD sha (`git rev-parse HEAD`), so short and full shas both compare correctly; HEAD is read from the session's working directory (`ctx.workingDirectory.ensure`) rather than the Host cwd; the panel uses the live session's directory when available.
+- Replay hardening: a named event whose mission is unknown is dropped (never counted against another mission); a closed mission ignores later evidence; the first close outcome wins.
+- `mission_close(delivered)` refuses a mission with zero criteria; `mission_start` refuses more criteria than the profile allows instead of silently dropping them; mission ids are retried on collision; read-check-append runs under a per-file in-process lock.
+- Journal file names carry a 12-char sha256 suffix, so ids that sanitize identically no longer share a file; directory and file permissions are re-tightened on every append.
+- Panel: a slow read for the previous session can no longer overwrite the current card; status region is `aria-live`; refresh button meets the 24px target; acceptance/evidence tails ellipsize in narrow sidebars.
+- Usage nudge shortened to ~190 characters.
+- README/docs corrected: the journal is the only ledger (not rebuildable from the session log), the "read-only" scope is stated precisely, and the model is not claimed to call the tools automatically.
 
 ### Files touching the platform
 

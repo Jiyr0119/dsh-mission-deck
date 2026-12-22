@@ -12,7 +12,8 @@
  *
  * @module @jiyr0119/dsh-mission-deck/host/store
  */
-import { mkdir, open, readFile } from 'node:fs/promises'
+import { createHash } from 'node:crypto'
+import { chmod, mkdir, open, readFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 
@@ -52,8 +53,9 @@ export function defaultJournalDir(): string {
  * @returns a safe file stem.
  */
 export function journalStem(sessionId: string): string {
-  const safe = sessionId.replace(/[^A-Za-z0-9._-]/gu, '_').slice(0, 160)
-  return safe === '' ? 'anonymous' : safe
+  const safe = sessionId.replace(/[^A-Za-z0-9._-]/gu, '_').slice(0, 80)
+  const digest = createHash('sha256').update(sessionId).digest('hex').slice(0, 12)
+  return `${safe === '' ? 'anonymous' : safe}-${digest}`
 }
 
 /** Append-only journal for one profile. */
@@ -85,8 +87,16 @@ export class MissionStore {
    */
   async append(sessionId: string, event: JournalEvent): Promise<void> {
     await mkdir(this.dir, { recursive: true, mode: 0o700 })
+    // mode on open only applies to a new file: tighten an existing one too, so a
+    // journal created by an older build or with a loose umask does not stay readable.
+    try {
+      await chmod(this.dir, 0o700)
+    } catch {
+      /* not owned by this user: the write below still fails loudly if unusable */
+    }
     const handle = await open(this.fileFor(sessionId), 'a', 0o600)
     try {
+      await handle.chmod(0o600)
       await handle.appendFile(`${JSON.stringify(event)}\n`, 'utf8')
     } finally {
       await handle.close()

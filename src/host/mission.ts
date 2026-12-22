@@ -83,7 +83,11 @@ const OUTCOMES: readonly string[] = ['delivered', 'partial', 'abandoned']
 export function isStale(tip: string | null, head: string | null): boolean {
   if (tip === null || head === null) return false
   if (!SHA.test(tip)) return false
-  return tip.toLowerCase() !== head.toLowerCase()
+  const a = tip.toLowerCase()
+  const b = head.toLowerCase()
+  // A short sha is a prefix of the full HEAD; comparing exactly would call every
+  // abbreviated tip stale. Two tips are equal when either is a prefix of the other.
+  return !(b.startsWith(a) || a.startsWith(b))
 }
 
 /** Mutable builder used while replaying; frozen into a MissionState at the end. */
@@ -137,11 +141,20 @@ export function replayAll(events: readonly JournalEvent[]): MissionState[] {
 
     // Evidence and close events name their mission; a v0.1 line without the id attaches
     // to the mission that was open when it was written, or to the latest one.
-    const named = typeof event.missionId === 'string' ? byId.get(event.missionId) : undefined
-    const target: MissionBuilder | undefined = named ?? latestOpen ?? latest ?? undefined
+    // A v0.1 event has no missionId and attaches to the mission open at that point.
+    // A named event whose mission is unknown (a corrupt or lost start line) is
+    // skipped: it must never be counted against, or close, a different mission.
+    let target: MissionBuilder | undefined
+    if (typeof event.missionId === 'string') {
+      target = byId.get(event.missionId)
+      if (target === undefined) continue
+    } else {
+      target = latestOpen ?? latest ?? undefined
+    }
     if (target === undefined) continue
 
     if (event.kind === 'mission/evidence') {
+      if (target.closed) continue
       const raw = event.evidence
       if (typeof raw !== 'object' || raw === null) continue
       const record = raw as Record<string, unknown>
@@ -164,6 +177,7 @@ export function replayAll(events: readonly JournalEvent[]): MissionState[] {
     }
 
     if (event.kind === 'mission/closed') {
+      if (target.closed) continue
       target.closed = true
       target.closedAt = event.at
       target.updatedAt = event.at
@@ -214,14 +228,16 @@ function cardFields(state: MissionState, head: string | null): {
   const acceptance: AcceptanceView[] = state.acceptance.map((text, index) => {
     const id = index + 1
     const claims = state.evidence.filter((record) => record.acceptance.includes(id))
-    const measured = claims.filter((record) => record.kind !== 'note' && !isStale(record.tip, head))
-    const covered = measured.length > 0
+    const measuredClaims = claims.filter((record) => record.kind !== 'note')
+    const fresh = measuredClaims.filter((record) => !isStale(record.tip, head))
+    const covered = fresh.length > 0
     return {
       id,
       text,
       covered,
       evidence: claims.map((record) => record.kind === 'note' ? '自述' : record.ref),
-      selfOnly: !covered && claims.length > 0,
+      selfOnly: !covered && measuredClaims.length === 0 && claims.length > 0,
+      expired: !covered && measuredClaims.length > 0 && fresh.length === 0,
     }
   })
 

@@ -109,7 +109,7 @@ assert.equal(shown.kind, 'success')
 assert.match(shown.text, /验收 {2}0\/1/u)
 
 const list = await deck.handler({ agent: { id: sessionId }, rawInput: 'list' })
-assert.match(list.text, /delivered/u)
+assert.match(list.text, /已交付/u)
 assert.match(list.text, /smoke: 把搜索延迟降到 200ms 内/u)
 
 const exported = await deck.handler({ agent: { id: sessionId }, rawInput: 'export' })

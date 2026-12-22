@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "任务舱",
-    "description": "会话语义级任务卡：开任务时冻结验收标准，每交一次活记一条证据（实测 / 自述分开），HEAD 变了自动标 stale；三个工具 + /deck status，只读账本、不联网。",
+    "description": "会话语义级任务卡：开任务冻结验收，每交一次活记一条证据（实测/自述分开），提交一变证据自动标 stale；关闭时缺新鲜实测证据只能 partial/abandoned。四个工具 + /deck + 右侧栏只读面板，不联网。",
     "detail": "docs/DETAIL.zh.md"
   }
 }
