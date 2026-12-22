@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.6.2 — 2026-12-22
+
+**适配 DSH 0.3.0-rc.4（适配最新 RC）。** 平台依赖升到 DSH 0.3.0-rc.4（devDependency dsh-typert-protocol），测试/构建/冒烟全部通过。
+
 ## 0.6.1 — 2026-12-22
 
 ### Changed
