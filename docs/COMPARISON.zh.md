@@ -35,10 +35,9 @@
 
 已经采纳：实测与自述分离、提交指纹的 stale 检测、`delivered` 缺覆盖就拒绝、带类型的 outcome（`delivered` / `partial` / `abandoned`）、显式历史、只读视图（列出缺口而不是堆日志）。
 
-下一步值得借（都很小、无依赖）：
+已在 0.2.1 采纳：**稳定错误码 + next action**（`[mission:<CODE>] … next: …`，如 `UNMET_ACCEPTANCE` 带缺口 id）与 **tip 提交校验**（`git rev-parse --verify <tip>^{commit}`，归一化为完整 sha；非提交用 `TIP_NOT_COMMIT` 拒绝）。
 
-1. **稳定错误码 + next action**：拒绝时给 `mission/unmet-acceptance` + 缺口 id，模型可以按 code 分支；Tower 的 `[tower:<code>] … next: …` 是范本。
-2. **用 `git rev-parse --verify <tip>^{commit}` 校验 tip**，不让任意 hex 冒充 commit；没有 tip 的证据标成「不可验证」而不是默认新鲜。
+下一步仍值得借：
 3. **`delivered` 的人类接受**：用户要求审批时，走 `userQuestions` 的固定选项（Tower 的做法）。
 4. **shape 注册表**：如果以后有 `build` / `survey` / `artifact` 这类任务类型，让状态机按类型声明，而不是到处 `if (kind === …)`。
 

@@ -35,10 +35,9 @@ Not replacements. Overlap stops at "evidence + completion gate". For a general, 
 
 Adopted already: evidence kinds separated from self-report, commit-fingerprint stale detection, refusal to close `delivered` without coverage, typed outcome (`delivered` / `partial` / `abandoned`), explicit history, a read-only view (`history` / `uncovered` list instead of a dump).
 
-Worth borrowing next (small, no dependencies):
+Adopted in 0.2.1: **stable error codes + next action** (`[mission:<CODE>] … next: …`, e.g. `UNMET_ACCEPTANCE` with the uncovered ids) and **tip verification** (`git rev-parse --verify <tip>^{commit}`, normalized to the full sha; a non-commit is refused with `TIP_NOT_COMMIT`).
 
-1. **Stable error codes + next action** on refusal (Tower uses `[tower:<code>] … next: …`). e.g. `mission/unmet-acceptance` with the uncovered ids; an agent can branch on the code.
-2. **Verify the tip, not just prefix-match it**: `git rev-parse --verify <tip>^{commit}` so a random hex string cannot pass as a commit, and evidence without a tip can be flagged "unverifiable" rather than silently fresh.
+Still worth borrowing next:
 3. **Human acceptance** for `delivered` when the user asked to approve it (Tower does this through `userQuestions.ask` with a fixed option).
 4. **Shape registry** if mission kinds appear later (`build` / `survey` / `artifact`), so the state machine is per-kind instead of `if (kind === …)`.
 
