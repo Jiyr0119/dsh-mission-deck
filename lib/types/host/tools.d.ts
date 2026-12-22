@@ -10,6 +10,19 @@ export interface MissionToolsConfig {
     readonly gate?: ConfigField<string>;
     /** Delivery acceptance: `auto` (default) or `user` (delivered asks the user via userQuestions). */
     readonly acceptance?: ConfigField<string>;
+    /** Reviewer requirement: `off` (default) or `required` (delivered needs a fresh pass verdict). */
+    readonly review?: ConfigField<string>;
+}
+/** Request handed to the injected reviewer launcher. */
+export interface ReviewStartRequest {
+    /** Coordinator agent. */
+    readonly agent: unknown;
+    /** Tool cancellation signal. */
+    readonly signal: AbortSignal | undefined;
+    /** Mission under review. */
+    readonly missionId: string;
+    /** Fixed reviewer brief. */
+    readonly brief: string;
 }
 /** Question passed to the injected human-acceptance channel. */
 export interface AcceptanceQuestion {
@@ -50,6 +63,10 @@ export interface MissionToolsOptions {
     readonly verifyTip?: (tip: string, cwd: string) => Promise<string | null>;
     /** Human acceptance channel, required when `acceptance: 'user'`; injected by the Host. */
     readonly askAcceptance?: (question: AcceptanceQuestion) => Promise<AcceptanceAnswer>;
+    /** Spawn a reviewer subagent; returns its session id, or null when unavailable. */
+    readonly startReview?: (request: ReviewStartRequest) => Promise<{
+        reviewerSessionId: string;
+    } | null>;
 }
 /** Tool result text is JSON; `render` turns it into one text block. */
 declare const textOutput: {

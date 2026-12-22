@@ -45,7 +45,7 @@ describe('assembly identity', () => {
   it('registers a card for every tool it ships', () => {
     const source = read('src/client/index.tsx')
     for (const tool of CARD_TOOL_NAMES) expect(source).toContain('CARD_TOOL_NAMES')
-    expect(CARD_TOOL_NAMES).toEqual(['mission_start', 'mission_evidence', 'mission_status', 'mission_close', 'mission_plan'])
+    expect(CARD_TOOL_NAMES).toEqual(['mission_start', 'mission_evidence', 'mission_status', 'mission_close', 'mission_plan', 'mission_review'])
   })
 })
 

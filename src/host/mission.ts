@@ -12,6 +12,7 @@
  *
  * @module @jiyr0119/dsh-mission-deck/host/mission
  */
+import { createHash } from 'node:crypto'
 import type { JournalEvent } from './store'
 import {
   SCHEMA_VERSION,
@@ -69,6 +70,29 @@ export interface MissionState {
   readonly acceptedBy: 'user' | 'auto' | null
   /** Mission id this mission was resumed from, or null. */
   readonly resumedFrom: string | null
+  /** Pending or recorded review request. */
+  readonly review: { readonly reviewerSessionId: string; readonly digest: string; readonly requestedAt: string } | null
+  /** Latest reviewer verdict. */
+  readonly verdict: { readonly status: 'pass' | 'object'; readonly basis: string; readonly reason: string | null; readonly fix: string | null; readonly at: string; readonly digest: string } | null
+}
+
+/**
+ * Stable digest of the evidence and acceptance state a reviewer is judging.
+ * @param acceptance - card acceptance rows.
+ * @param evidence - card evidence rows.
+ * @returns 16-char hex digest.
+ */
+export function digestOfFields(
+  acceptance: readonly { readonly id: number; readonly covered: boolean; readonly expired: boolean }[],
+  evidence: readonly { readonly id: string; readonly ref: string; readonly tip: string | null; readonly stale: boolean; readonly self: boolean }[],
+): string {
+  return createHash('sha256')
+    .update(JSON.stringify({
+      acceptance: acceptance.map((item) => [item.id, item.covered, item.expired]),
+      evidence: evidence.map((item) => [item.id, item.ref, item.tip, item.stale, item.self]),
+    }))
+    .digest('hex')
+    .slice(0, 16)
 }
 
 /** One plan step. */
@@ -133,6 +157,8 @@ interface MissionBuilder {
   plan: PlanState | null
   acceptedBy: 'user' | 'auto' | null
   resumedFrom: string | null
+  review: { reviewerSessionId: string; digest: string; requestedAt: string } | null
+  verdict: { status: 'pass' | 'object'; basis: string; reason: string | null; fix: string | null; at: string; digest: string } | null
 }
 
 /**
@@ -166,6 +192,8 @@ export function replayAll(events: readonly JournalEvent[]): MissionState[] {
         plan: null,
         acceptedBy: null,
         resumedFrom: typeof event.resumedFrom === 'string' && event.resumedFrom.trim() !== '' ? event.resumedFrom : null,
+        review: null,
+        verdict: null,
       }
       byId.set(builder.id, builder)
       latestOpen = builder
@@ -240,6 +268,30 @@ export function replayAll(events: readonly JournalEvent[]): MissionState[] {
       const plan = target.plan
       if (plan === null || plan.status !== 'pending' || plan.planId !== event.planId) continue
       target.plan = { ...plan, status: event.kind === 'mission/plan-approved' ? 'approved' : 'rejected' }
+      target.updatedAt = event.at
+      continue
+    }
+
+    if (event.kind === 'mission/review-requested') {
+      if (target.closed) continue
+      if (typeof event.reviewerSessionId !== 'string' || typeof event.digest !== 'string') continue
+      target.review = { reviewerSessionId: event.reviewerSessionId, digest: event.digest, requestedAt: event.at }
+      target.updatedAt = event.at
+      continue
+    }
+
+    if (event.kind === 'mission/verdict') {
+      if (target.closed) continue
+      const status = event.verdict === 'pass' || event.verdict === 'object' ? event.verdict : null
+      if (status === null || typeof event.basis !== 'string' || typeof event.digest !== 'string') continue
+      target.verdict = {
+        status,
+        basis: event.basis,
+        reason: typeof event.reason === 'string' && event.reason.trim() !== '' ? event.reason.trim() : null,
+        fix: typeof event.fix === 'string' && event.fix.trim() !== '' ? event.fix.trim() : null,
+        at: event.at,
+        digest: event.digest,
+      }
       target.updatedAt = event.at
       continue
     }
@@ -380,6 +432,7 @@ export function snapshotOf(states: readonly MissionState[], head: string | null,
       plan: null,
       acceptedBy: null,
       resumedFrom: null,
+      review: null,
       counts: { evidence: 0, measured: 0, self: 0, stale: 0 },
     }
   }
@@ -406,6 +459,30 @@ export function snapshotOf(states: readonly MissionState[], head: string | null,
     canClose: !chosen.closed && fields.acceptance.length > 0 && fields.acceptance.every((item) => item.covered),
     uncovered: fields.acceptance.filter((item) => !item.covered).map((item) => item.id),
     resumedFrom: chosen.resumedFrom,
+    review: ((): MissionSnapshot['review'] => {
+      const digest = digestOfFields(fields.acceptance, fields.evidence)
+      if (chosen.verdict !== null) {
+        return {
+          status: chosen.verdict.status === 'pass' ? 'passed' : 'objected',
+          fresh: chosen.verdict.digest === digest,
+          reviewer: chosen.review?.reviewerSessionId ?? null,
+          at: chosen.verdict.at,
+          reason: chosen.verdict.reason,
+          fix: chosen.verdict.fix,
+        }
+      }
+      if (chosen.review !== null) {
+        return {
+          status: 'requested',
+          fresh: chosen.review.digest === digest,
+          reviewer: chosen.review.reviewerSessionId,
+          at: chosen.review.requestedAt,
+          reason: null,
+          fix: null,
+        }
+      }
+      return null
+    })(),
     plan: chosen.plan === null ? null : {
       planId: chosen.plan.planId,
       steps: chosen.plan.steps,

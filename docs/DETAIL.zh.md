@@ -85,6 +85,13 @@ stale 判定：`tip` 形如 7–40 位十六进制，且与当前完整 HEAD sha
 - 模型入口：`mission_start({ resumeFrom: '<id>' | 'last' })`；找不到卡用 `CARD_NOT_FOUND` 拒绝。
 - 快照/卡片/文本卡/Markdown 都显示 `resumedFrom`（卡片上一行「续接自 m-…」）。
 
+## 复核子 agent（`review: required`，v0.6）
+
+- `mission_review()`：要求全部验收已被新鲜实测证据覆盖；启动一个复核子 agent（`subagents.startActivation`，默认 provider `spawn`），固定只读简报（目标、验收、证据，只能调 `mission_verdict`）；写入 `mission/review-requested`（含证据摘要）与映射 `reviews/<复核会话id>.json`。
+- `mission_verdict(verdict, basis, reason?, fix?)`：仅映射中的复核会话可调；`basis` 必须逐字引用目标原话；`object` 必须有 `reason` + `fix`；若当前证据摘要与请求时不符 → `REVIEW_STALE`；判定写入协调者日志后清除映射。
+- 门禁 `review: required`：`mission_close(delivered)` 需要当前摘要上的新鲜 `pass`；没有判定 → `REVIEW_REQUIRED`；判定过期 → `REVIEW_STALE`；异议 → `REVIEW_OBJECTED`；无通道 → `REVIEW_UNAVAILABLE`。
+- 卡片/文本卡/导出显示复核状态（requested / passed / objected + 是否新鲜）。默认 `review: off`，`mission_review` 仍可手动发起。
+
 ## 系统提示
 
 `ctx.systemPrompt.section({ name: 'mission-deck:usage', order: 16000 })`，约 190 字，会话级常驻一次：多步任务先冻结验收、可验证一步就记证据、声称完成前查 `mission_status`、收尾 `mission_close`（delivered 需全覆盖，否则 partial/abandoned）。一句话能答的问题不要开任务。
@@ -98,6 +105,9 @@ stale 判定：`tip` 形如 7–40 位十六进制，且与当前完整 HEAD sha
 - 进程内按文件串行化读取-追加，避免两个 open mission 或重复 evidence id。
 
 ## 已知限制
+
+- 复核子 agent 继承调用方的工具集（简报要求只读，但平台层未做工具白名单）；它的会话 id 只通过映射文件授权 `mission_verdict`；
+- `mission_review` 每次只启动一个复核会话；旧映射不自动过期（对应 `review-requested` 被新请求覆盖后旧会话再调 verdict 会 `REVIEW_STALE`）；
 
 - 续接只搬「目标 + 验收标准」，证据、计划、历史全部重新开始；归档按任务 id 寻址，不按关键词搜索；
 - 归档保留最近 100 张卡的索引行，Markdown 文件不自动清理；

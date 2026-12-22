@@ -1,17 +1,3 @@
-/**
- * Mission replay: journal events in, one card out.
- *
- * v0.2 replays every mission in the journal, because a conversation may close one
- * mission and open the next. The chosen card is the open mission, or the latest closed
- * one when nothing is open; earlier closed missions travel as `history`.
- *
- * The replay is pure (no clock, no filesystem): the caller supplies the current HEAD and
- * the current time, which makes stale detection and timestamps testable. A mission's
- * status is derived, never stored: it is `delivered` only when every frozen criterion is
- * covered by measured, non-stale evidence.
- *
- * @module @jiyr0119/dsh-mission-deck/host/mission
- */
 import type { JournalEvent } from './store';
 import { type EvidenceKind, type MissionOutcome, type MissionSnapshot } from '../shared';
 /** One evidence record recovered from the journal. */
@@ -59,7 +45,39 @@ export interface MissionState {
     readonly acceptedBy: 'user' | 'auto' | null;
     /** Mission id this mission was resumed from, or null. */
     readonly resumedFrom: string | null;
+    /** Pending or recorded review request. */
+    readonly review: {
+        readonly reviewerSessionId: string;
+        readonly digest: string;
+        readonly requestedAt: string;
+    } | null;
+    /** Latest reviewer verdict. */
+    readonly verdict: {
+        readonly status: 'pass' | 'object';
+        readonly basis: string;
+        readonly reason: string | null;
+        readonly fix: string | null;
+        readonly at: string;
+        readonly digest: string;
+    } | null;
 }
+/**
+ * Stable digest of the evidence and acceptance state a reviewer is judging.
+ * @param acceptance - card acceptance rows.
+ * @param evidence - card evidence rows.
+ * @returns 16-char hex digest.
+ */
+export declare function digestOfFields(acceptance: readonly {
+    readonly id: number;
+    readonly covered: boolean;
+    readonly expired: boolean;
+}[], evidence: readonly {
+    readonly id: string;
+    readonly ref: string;
+    readonly tip: string | null;
+    readonly stale: boolean;
+    readonly self: boolean;
+}[]): string;
 /** One plan step. */
 export interface PlanStepState {
     /** Step id inside the plan. */

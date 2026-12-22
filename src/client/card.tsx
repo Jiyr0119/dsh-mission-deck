@@ -175,6 +175,18 @@ export function MissionCardView({ snapshot, t }: MissionCardViewProps): JSX.Elem
         </div>
       )}
 
+      {snapshot.review !== null && (
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 11.5, color: COLORS.muted }}>
+          <span style={{ fontSize: 10.5, letterSpacing: '.06em', color: COLORS.faint }}>{t('card.review')}</span>
+          <span style={{ fontSize: 10.5, color: snapshot.review.status === 'passed' && snapshot.review.fresh ? COLORS.green : snapshot.review.status === 'objected' && snapshot.review.fresh ? COLORS.red : COLORS.amber }}>
+            {t(`review.${snapshot.review.status}`)}{snapshot.review.fresh ? '' : ` · ${t('review.stale')}`}
+          </span>
+          {snapshot.review.reason !== null && (
+            <span style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: COLORS.faint }}>{snapshot.review.reason}</span>
+          )}
+        </div>
+      )}
+
       {snapshot.resumedFrom !== null && (
         <div style={{ fontSize: 10.5, color: COLORS.faint }}>{t('card.resumed')} <span style={{ fontFamily: MONO }}>{snapshot.resumedFrom}</span></div>
       )}

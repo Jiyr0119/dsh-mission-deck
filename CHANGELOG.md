@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.6.0 — 2026-12-22
+
+### Added
+
+- `mission_review`: starts an independent reviewer subagent (fixed read-only brief: goal, acceptance, evidence, "answer only through mission_verdict"), only when every criterion is covered by fresh measured evidence. Writes a reviewer mapping (`<journal>/reviews/<reviewerSessionId>.json`) and records `mission/review-requested` with the evidence digest.
+- `mission_verdict(verdict, basis, reason?, fix?)`: callable only by the session `mission_review` started; `basis` must quote the goal verbatim; `object` requires `reason` + `fix`; the digest must still match the request (otherwise `REVIEW_STALE`); the verdict lands in the coordinator's journal and the mapping is cleared.
+- Review gate (`review: required`, default `off`): `mission_close(delivered)` needs a fresh `pass` verdict for the current evidence digest. Codes: `REVIEW_REQUIRED`, `REVIEW_STALE`, `REVIEW_OBJECTED`, `REVIEW_UNAVAILABLE`, `NO_REVIEW_REQUEST`, `BASIS_NOT_IN_GOAL`.
+- Snapshot / chat card / text card / Markdown export show the review state (`requested` / `passed` / `objected` + fresh flag).
+- `reviewProvider` config (default `spawn`) picks the subagent provider for the reviewer.
+
 ## 0.5.0 — 2026-12-22
 
 ### Added

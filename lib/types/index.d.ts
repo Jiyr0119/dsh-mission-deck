@@ -26,6 +26,10 @@ export interface MissionDeckConfig {
     readonly gate?: ConfigField<string>;
     /** Delivery acceptance: `auto` (default) or `user` (delivered is confirmed through userQuestions). */
     readonly acceptance?: ConfigField<string>;
+    /** Reviewer requirement: `off` (default) or `required` (delivered needs a fresh pass verdict). */
+    readonly review?: ConfigField<string>;
+    /** Subagent provider used for the reviewer (default `spawn`). */
+    readonly reviewProvider?: ConfigField<string>;
 }
 /** Persisted settings, in form order. */
 export declare const Config: z<Schemastery.ObjectS<NoInfer<{
@@ -33,11 +37,15 @@ export declare const Config: z<Schemastery.ObjectS<NoInfer<{
     maxAcceptance: z<number, number, "volatile-defined">;
     gate: z<string, string, "volatile-defined">;
     acceptance: z<string, string, "volatile-defined">;
+    review: z<string, string, "volatile-defined">;
+    reviewProvider: z<string, string, "volatile-defined">;
 }>>, Schemastery.ObjectT<NoInfer<{
     dataDir: z<string, string, "volatile-defined">;
     maxAcceptance: z<number, number, "volatile-defined">;
     gate: z<string, string, "volatile-defined">;
     acceptance: z<string, string, "volatile-defined">;
+    review: z<string, string, "volatile-defined">;
+    reviewProvider: z<string, string, "volatile-defined">;
 }>>, "plain">;
 /** Plugin entry consumed by the Cordis Loader. */
 declare const _default: {
@@ -46,11 +54,15 @@ declare const _default: {
         maxAcceptance: z<number, number, "volatile-defined">;
         gate: z<string, string, "volatile-defined">;
         acceptance: z<string, string, "volatile-defined">;
+        review: z<string, string, "volatile-defined">;
+        reviewProvider: z<string, string, "volatile-defined">;
     }>>, Schemastery.ObjectT<NoInfer<{
         dataDir: z<string, string, "volatile-defined">;
         maxAcceptance: z<number, number, "volatile-defined">;
         gate: z<string, string, "volatile-defined">;
         acceptance: z<string, string, "volatile-defined">;
+        review: z<string, string, "volatile-defined">;
+        reviewProvider: z<string, string, "volatile-defined">;
     }>>, "plain">;
     /**
      * Register the tool set and the command.

@@ -33,7 +33,9 @@ or paste this repository in **Plugins → Add plugin**, then restart DSH.
 | `mission_plan(steps, basis)` | Submits a plan (steps + a basis quoted from the goal); with `gate: user` it waits for `/deck approve` |
 | `mission_evidence(kind, ref, tip?, note?, acceptance?)` | Records one receipt; `note` is never proof; a `tip` must be a real commit in the repository (verified) and goes stale when HEAD moves |
 | `mission_status()` | Returns the card as JSON, rendered as a card in chat |
-| `mission_close(outcome, summary?)` | Closes the mission; `delivered` requires full fresh coverage (and user acceptance with `acceptance: user`) |
+| `mission_close(outcome, summary?)` | Closes the mission; `delivered` requires full fresh coverage (user acceptance with `acceptance: user`, a fresh pass verdict with `review: required`) |
+| `mission_review()` | Starts an independent reviewer subagent with a fixed read-only brief; records `review-requested` with the evidence digest |
+| `mission_verdict(verdict, basis, reason?, fix?)` | Reviewer-only: `pass` or `object`, with `basis` quoting the goal |
 
 Commands: `/deck status`, `/deck list`, `/deck export`, `/deck plan`; `/deck approve [planId]` and `/deck reject [planId]` decide a pending plan; `/deck cards` lists the archive and `/deck resume [id|last]` resumes one; `/deck help` explains. Starting a mission is a tool call, not a command: say what you want delivered and the model (following the standing nudge) calls `mission_start`; if it does not, ask it to open a Mission Deck task.
 
@@ -63,6 +65,8 @@ The plugin registers one short standing instruction through `systemPrompt.sectio
 | `maxAcceptance` | `12` | most criteria one mission may freeze |
 | `gate` | `off` | `user`: `mission_evidence` and a `delivered` close wait for the user's `/deck approve` |
 | `acceptance` | `auto` | `user`: a `delivered` close is confirmed by the user through `userQuestions` |
+| `review` | `off` | `required`: a `delivered` close needs a fresh `pass` verdict for the current evidence digest |
+| `reviewProvider` | `spawn` | subagent provider used for the reviewer |
 
 ## Team snapshot in the panel (v0.3)
 
@@ -90,8 +94,9 @@ The plugin does not force tool calls. Two things make it likely: a ~190-characte
 - **v0.2 (current)**: `mission_close`, mission history, `/deck list` + `/deck export`, right-sidebar Missions panel, system-prompt nudge;
 - **v0.3**: read-only team snapshot — context budget, swarm board, tower missions;
 - **v0.4**: `mission_plan` + `gate: user` user approval (`/deck approve`/`reject`) + `acceptance: user` human acceptance through `userQuestions`;
-- **v0.5 (current)**: cross-session archive (`cards/`) + `/deck cards` / `/deck resume` + `mission_start({resumeFrom})`;
-- optional next: write-back to a memory plugin, v0.6 reviewer subagent.
+- **v0.5**: cross-session archive (`cards/`) + `/deck cards` / `/deck resume` + `mission_start({resumeFrom})`;
+- **v0.6 (current)**: reviewer subagent (`mission_review` / `mission_verdict`) + the `review: required` gate;
+- next: shared UI spec across the plugin family, memory write-back.
 
 ## How it relates to Tower
 

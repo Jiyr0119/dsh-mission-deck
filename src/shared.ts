@@ -45,7 +45,7 @@ export const EVIDENCE_KINDS = ['test', 'file', 'commit', 'review', 'note'] as co
 export const OUTCOMES = ['delivered', 'partial', 'abandoned'] as const
 
 /** Tools whose result the chat card replaces. */
-export const CARD_TOOL_NAMES = ['mission_start', 'mission_evidence', 'mission_status', 'mission_close', 'mission_plan'] as const
+export const CARD_TOOL_NAMES = ['mission_start', 'mission_evidence', 'mission_status', 'mission_close', 'mission_plan', 'mission_review'] as const
 
 /** One accepted evidence kind. */
 export type EvidenceKind = (typeof EVIDENCE_KINDS)[number]
@@ -109,6 +109,22 @@ export interface PlanView {
   readonly status: 'pending' | 'approved' | 'rejected' | 'recorded'
 }
 
+/** Reviewer state shown on the card. */
+export interface ReviewView {
+  /** requested = waiting; passed = fresh pass; objected = fresh objection. */
+  readonly status: 'requested' | 'passed' | 'objected'
+  /** True when the verdict (or request) matches the current evidence digest. */
+  readonly fresh: boolean
+  /** Reviewer session id, when known. */
+  readonly reviewer: string | null
+  /** ISO-8601 time of the verdict or the request. */
+  readonly at: string
+  /** Objection reason, if any. */
+  readonly reason: string | null
+  /** Suggested fix, if any. */
+  readonly fix: string | null
+}
+
 /** One past mission, as listed in the card's history footer. */
 export interface MissionSummary {
   /** Mission id. */
@@ -167,6 +183,8 @@ export interface MissionSnapshot {
   readonly acceptedBy: 'user' | 'auto' | null
   /** Mission id this mission was resumed from, or null. */
   readonly resumedFrom: string | null
+  /** Reviewer state, or null when no review was requested. */
+  readonly review: ReviewView | null
   /** Counts shown in the card footer and used by tests. */
   readonly counts: {
     readonly evidence: number
@@ -206,6 +224,7 @@ export function emptySnapshot(): MissionSnapshot {
     plan: null,
     acceptedBy: null,
     resumedFrom: null,
+    review: null,
     counts: { evidence: 0, measured: 0, self: 0, stale: 0 },
   }
 }
@@ -247,6 +266,7 @@ export function parseSnapshot(text: string): MissionSnapshot | null {
       plan: record.plan ?? null,
       acceptedBy: record.acceptedBy === 'user' || record.acceptedBy === 'auto' ? record.acceptedBy : null,
       resumedFrom: typeof record.resumedFrom === 'string' ? record.resumedFrom : null,
+      review: record.review ?? null,
       counts: {
         evidence: typeof counts.evidence === 'number' ? counts.evidence : 0,
         measured: typeof counts.measured === 'number' ? counts.measured : 0,
@@ -293,6 +313,10 @@ export function formatCard(snapshot: MissionSnapshot): string {
   }
   if (snapshot.closed && snapshot.acceptedBy !== null) {
     lines.push(`接受  ${snapshot.acceptedBy === 'user' ? '用户确认' : '自动'}`)
+  }
+  if (snapshot.review !== null) {
+    const reviewLabel = snapshot.review.status === 'requested' ? '待复核' : snapshot.review.status === 'passed' ? '复核通过' : '复核有异议'
+    lines.push(`复核  ${reviewLabel}${snapshot.review.fresh ? '' : '（已过期，需重新复核）'}${snapshot.review.reason === null ? '' : ` — ${snapshot.review.reason}`}`)
   }
   lines.push('')
   lines.push(`验收  ${snapshot.acceptance.filter((item) => item.covered).length}/${snapshot.acceptance.length}`)
@@ -343,6 +367,7 @@ export function formatMarkdown(snapshot: MissionSnapshot): string {
   if (snapshot.resumedFrom !== null) out.push(`**续接自**：${snapshot.resumedFrom}`)
   if (snapshot.plan !== null) out.push(`**计划**：#${snapshot.plan.planId}（${snapshot.plan.status}，${snapshot.plan.steps.length} 步）`)
   if (snapshot.closed && snapshot.acceptedBy !== null) out.push(`**接受**：${snapshot.acceptedBy === 'user' ? '用户确认' : '自动'}`)
+  if (snapshot.review !== null) out.push(`**复核**：${snapshot.review.status}${snapshot.review.fresh ? '' : '（stale）'}${snapshot.review.reason === null ? '' : ` — ${snapshot.review.reason}`}`)
   out.push('')
   out.push('## 验收')
   out.push('')

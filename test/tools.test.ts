@@ -340,3 +340,81 @@ describe('archive and resume', () => {
     await expect(run('mission_start', { resumeFrom: 'm-ghost' })).rejects.toThrow(/CARD_NOT_FOUND/u)
   })
 })
+
+describe('review gate (review: required)', () => {
+  function reviewing() {
+    return createTools(store, { review: 'required' }, {
+      head: async () => head,
+      now: () => new Date(Date.UTC(2026, 11, 18, 0, 0, clock++)),
+      verifyTip: async (tip) => tip,
+      startReview: async () => ({ reviewerSessionId: 'rev-1' }),
+    })
+  }
+
+  async function prepare(tools4: MissionTool[], session: string) {
+    const e = { agent: { id: session } }
+    await tools4.find((t) => t.name === 'mission_start')!.execute({ goal: '把搜索延迟降到 200ms 内', acceptance: ['p95 < 200ms'] }, e)
+    await tools4.find((t) => t.name === 'mission_evidence')!.execute({ kind: 'test', ref: 'run_1', tip: head, acceptance: [1] }, e)
+    return {
+      review: tools4.find((t) => t.name === 'mission_review')!,
+      verdict: tools4.find((t) => t.name === 'mission_verdict')!,
+      close: tools4.find((t) => t.name === 'mission_close')!,
+      exec: e,
+    }
+  }
+
+  it('requires a fresh pass verdict, refuses other sessions and bad basis', async () => {
+    const tools4 = reviewing()
+    const { review, verdict, close, exec } = await prepare(tools4, 'session-review')
+
+    await expect(close.execute({ outcome: 'delivered' }, exec)).rejects.toThrow(/REVIEW_REQUIRED/u)
+
+    const requested = JSON.parse(await review.execute({}, exec)) as { review: { status: string, reviewer: string } }
+    expect(requested.review.status).toBe('requested')
+    expect(requested.review.reviewer).toBe('rev-1')
+
+    await expect(verdict.execute({ verdict: 'pass', basis: '搜索延迟' }, { agent: { id: 'intruder' } })).rejects.toThrow(/NO_REVIEW_REQUEST/u)
+    await expect(verdict.execute({ verdict: 'pass', basis: '别的目标' }, { agent: { id: 'rev-1' } })).rejects.toThrow(/BASIS_NOT_IN_GOAL/u)
+    const recorded = JSON.parse(await verdict.execute({ verdict: 'pass', basis: '搜索延迟降到 200ms 内' }, { agent: { id: 'rev-1' } })) as { ok: boolean, verdict: string }
+    expect(recorded).toMatchObject({ ok: true, verdict: 'pass' })
+
+    const status = JSON.parse(await tools4.find((t) => t.name === 'mission_status')!.execute({}, exec)) as { review: { status: string, fresh: boolean } }
+    expect(status.review).toMatchObject({ status: 'passed', fresh: true })
+
+    const closed = JSON.parse(await close.execute({ outcome: 'delivered' }, exec)) as { outcome: string }
+    expect(closed.outcome).toBe('delivered')
+  })
+
+  it('marks the verdict stale after new evidence and refuses an objection', async () => {
+    const tools4 = reviewing()
+    const { review, verdict, close, exec } = await prepare(tools4, 'session-object')
+    await review.execute({}, exec)
+    await verdict.execute({ verdict: 'object', basis: '搜索延迟降到 200ms 内', reason: '缺 p95 实测', fix: '补 p95 基准' }, { agent: { id: 'rev-1' } })
+    await expect(close.execute({ outcome: 'delivered' }, exec)).rejects.toThrow(/REVIEW_OBJECTED/u)
+
+    // new evidence changes the digest → a fresh review is required
+    await tools4.find((t) => t.name === 'mission_evidence')!.execute({ kind: 'test', ref: 'run_2', tip: head, acceptance: [1] }, exec)
+    const status = JSON.parse(await tools4.find((t) => t.name === 'mission_status')!.execute({}, exec)) as { review: { status: string, fresh: boolean } }
+    expect(status.review).toMatchObject({ status: 'objected', fresh: false })
+    await expect(close.execute({ outcome: 'delivered' }, exec)).rejects.toThrow(/REVIEW_STALE/u)
+  })
+
+  it('refuses a review request while criteria are uncovered', async () => {
+    const tools4 = reviewing()
+    const e = { agent: { id: 'session-uncovered' } }
+    await tools4.find((t) => t.name === 'mission_start')!.execute({ goal: 'g', acceptance: ['one'] }, e)
+    await expect(tools4.find((t) => t.name === 'mission_review')!.execute({}, e)).rejects.toThrow(/UNMET_ACCEPTANCE/u)
+  })
+
+  it('reports REVIEW_UNAVAILABLE when no reviewer channel is bound', async () => {
+    const tools5 = createTools(store, { review: 'required' }, {
+      head: async () => head,
+      now: () => new Date(),
+      verifyTip: async (tip) => tip,
+    })
+    const e = { agent: { id: 'session-noreview' } }
+    await tools5.find((t) => t.name === 'mission_start')!.execute({ goal: 'g', acceptance: ['one'] }, e)
+    await tools5.find((t) => t.name === 'mission_evidence')!.execute({ kind: 'test', ref: 'run_1', acceptance: [1] }, e)
+    await expect(tools5.find((t) => t.name === 'mission_review')!.execute({}, e)).rejects.toThrow(/REVIEW_UNAVAILABLE/u)
+  })
+})

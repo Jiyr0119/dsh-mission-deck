@@ -46,7 +46,7 @@ await new Promise((resolve) => setTimeout(resolve, 50))
 
 assert.deepEqual(
   [...tools.keys()].sort(),
-  ['mission_close', 'mission_evidence', 'mission_plan', 'mission_start', 'mission_status'],
+  ['mission_close', 'mission_evidence', 'mission_plan', 'mission_review', 'mission_start', 'mission_status', 'mission_verdict'],
 )
 assert.deepEqual([...commands.keys()], ['deck'])
 assert.equal(sections.has('mission-deck:usage'), true)
@@ -147,4 +147,4 @@ assert.equal(typeof team.readAt, 'string')
 for (const key of ['swarm', 'tower', 'context']) assert.ok(key in team)
 
 await rm(dir, { recursive: true, force: true })
-console.log('smoke ok: 5 tools + /deck (approve/reject/cards/resume) + archive + snapshot/team services verified')
+console.log('smoke ok: 7 tools + /deck (approve/reject/cards/resume) + archive + review mapping + snapshot/team services verified')

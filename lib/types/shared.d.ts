@@ -32,7 +32,7 @@ export declare const EVIDENCE_KINDS: readonly ["test", "file", "commit", "review
 /** How a mission was closed. `delivered` is only accepted when every criterion is covered. */
 export declare const OUTCOMES: readonly ["delivered", "partial", "abandoned"];
 /** Tools whose result the chat card replaces. */
-export declare const CARD_TOOL_NAMES: readonly ["mission_start", "mission_evidence", "mission_status", "mission_close", "mission_plan"];
+export declare const CARD_TOOL_NAMES: readonly ["mission_start", "mission_evidence", "mission_status", "mission_close", "mission_plan", "mission_review"];
 /** One accepted evidence kind. */
 export type EvidenceKind = (typeof EVIDENCE_KINDS)[number];
 /** How a mission ended. */
@@ -88,6 +88,21 @@ export interface PlanView {
     readonly basis: string;
     /** pending = waiting for the user; approved = unlocked; recorded = gate is off. */
     readonly status: 'pending' | 'approved' | 'rejected' | 'recorded';
+}
+/** Reviewer state shown on the card. */
+export interface ReviewView {
+    /** requested = waiting; passed = fresh pass; objected = fresh objection. */
+    readonly status: 'requested' | 'passed' | 'objected';
+    /** True when the verdict (or request) matches the current evidence digest. */
+    readonly fresh: boolean;
+    /** Reviewer session id, when known. */
+    readonly reviewer: string | null;
+    /** ISO-8601 time of the verdict or the request. */
+    readonly at: string;
+    /** Objection reason, if any. */
+    readonly reason: string | null;
+    /** Suggested fix, if any. */
+    readonly fix: string | null;
 }
 /** One past mission, as listed in the card's history footer. */
 export interface MissionSummary {
@@ -146,6 +161,8 @@ export interface MissionSnapshot {
     readonly acceptedBy: 'user' | 'auto' | null;
     /** Mission id this mission was resumed from, or null. */
     readonly resumedFrom: string | null;
+    /** Reviewer state, or null when no review was requested. */
+    readonly review: ReviewView | null;
     /** Counts shown in the card footer and used by tests. */
     readonly counts: {
         readonly evidence: number;

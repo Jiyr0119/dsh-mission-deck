@@ -17,7 +17,6 @@
  * @module @jiyr0119/dsh-mission-deck/host/tools
  */
 import { execFile } from 'node:child_process'
-import { createHash } from 'node:crypto'
 import {
   ACCEPTANCE_MAX,
   EVIDENCE_KINDS,
@@ -35,9 +34,10 @@ import {
   type MissionSnapshot,
 } from '../shared'
 import { MissionStore } from './store'
-import { replayAll, snapshotOf, type MissionState } from './mission'
+import { digestOfFields, replayAll, snapshotOf, type MissionState } from './mission'
 import { readField, type ConfigField } from './config'
 import { findCard, writeCard } from './archive'
+import { clearReviewRequest, readReviewRequest, writeReviewRequest } from './review'
 
 /** Settings the tools read on every call. */
 export interface MissionToolsConfig {
@@ -49,6 +49,20 @@ export interface MissionToolsConfig {
   readonly gate?: ConfigField<string>
   /** Delivery acceptance: `auto` (default) or `user` (delivered asks the user via userQuestions). */
   readonly acceptance?: ConfigField<string>
+  /** Reviewer requirement: `off` (default) or `required` (delivered needs a fresh pass verdict). */
+  readonly review?: ConfigField<string>
+}
+
+/** Request handed to the injected reviewer launcher. */
+export interface ReviewStartRequest {
+  /** Coordinator agent. */
+  readonly agent: unknown
+  /** Tool cancellation signal. */
+  readonly signal: AbortSignal | undefined
+  /** Mission under review. */
+  readonly missionId: string
+  /** Fixed reviewer brief. */
+  readonly brief: string
 }
 
 /** Question passed to the injected human-acceptance channel. */
@@ -92,6 +106,8 @@ export interface MissionToolsOptions {
   readonly verifyTip?: (tip: string, cwd: string) => Promise<string | null>
   /** Human acceptance channel, required when `acceptance: 'user'`; injected by the Host. */
   readonly askAcceptance?: (question: AcceptanceQuestion) => Promise<AcceptanceAnswer>
+  /** Spawn a reviewer subagent; returns its session id, or null when unavailable. */
+  readonly startReview?: (request: ReviewStartRequest) => Promise<{ reviewerSessionId: string } | null>
 }
 
 /** In-process serialization per journal file, so read-modify-append cannot interleave. */
@@ -225,15 +241,10 @@ export function createTools(
   }
   const gate = (): 'off' | 'user' => (String(readField(config.gate, 'off')).trim().toLowerCase() === 'user' ? 'user' : 'off')
   const acceptance = (): 'auto' | 'user' => (String(readField(config.acceptance, 'auto')).trim().toLowerCase() === 'user' ? 'user' : 'auto')
+  const reviewRequired = (): boolean => String(readField(config.review, 'off')).trim().toLowerCase() === 'required'
 
   /** Stable digest of the evidence the user is asked to accept. */
-  const digestOf = (snapshot: MissionSnapshot): string => createHash('sha256')
-    .update(JSON.stringify({
-      acceptance: snapshot.acceptance.map((item) => [item.id, item.covered, item.expired]),
-      evidence: snapshot.evidence.map((item) => [item.id, item.ref, item.tip, item.stale, item.self]),
-    }))
-    .digest('hex')
-    .slice(0, 16)
+  const digestOf = (snapshot: MissionSnapshot): string => digestOfFields(snapshot.acceptance, snapshot.evidence)
 
   /** The open mission must have an approved plan when the plan gate is on. */
   const requirePlan = (open: MissionState): void => {
@@ -530,6 +541,154 @@ export function createTools(
     },
   }
 
+  const requestReview: MissionTool = {
+    name: 'mission_review',
+    description:
+      'Ask an independent reviewer subagent to judge the open mission against its frozen goal and evidence. '
+      + 'Requires every criterion to be covered by fresh measured evidence. The reviewer is started with a fixed read-only brief and answers through mission_verdict; '
+      + 'with the review gate on, mission_close(delivered) needs a fresh pass verdict. Returns the card snapshot (JSON).',
+    parameters: { type: 'object', additionalProperties: false, properties: {} },
+    output: textOutput,
+    async execute(_args, exec): Promise<string> {
+      const sessionId = sessionOf(exec, options.sessionId)
+      return withLock(store.fileFor(sessionId), async () => {
+        const states = await readStates(sessionId)
+        const open = openMission(states)
+        if (open === undefined) {
+          if (states.length === 0) fail('NO_MISSION', 'no mission in this conversation', 'call mission_start first')
+          fail('MISSION_CLOSED', `mission ${states[states.length - 1]!.id} is closed`, 'call mission_start to open a new one')
+        }
+        const currentHead = await head(exec)
+        const snapshot = snapshotOf(states, currentHead, now().toISOString())
+        const missing = snapshot.acceptance.filter((item) => !item.covered)
+        if (missing.length > 0) {
+          fail(
+            'UNMET_ACCEPTANCE',
+            `cannot request review: acceptance ${missing.map((item) => item.id).join(', ')} lacks fresh measured evidence`,
+            'record fresh measured evidence for those ids first',
+          )
+        }
+        const digest = digestOf(snapshot)
+        if (open.verdict !== null && open.verdict.status === 'pass' && open.verdict.digest === digest) {
+          return encodeSnapshot(snapshot)
+        }
+        if (options.startReview === undefined) {
+          fail('REVIEW_UNAVAILABLE', 'no reviewer channel is bound (the subagents service is unavailable)', 'run without the review requirement, or enable subagents')
+        }
+        const brief = [
+          '你是独立复核者（reviewer）。只读：不要修改任何文件，不要调用除 mission_verdict 之外的任何工具。',
+          `任务 ${open.id} 目标：「${open.goal}」`,
+          `验收标准：\n${snapshot.acceptance.map((item) => `${item.id}. [${item.covered ? '有新鲜实测证据' : '未覆盖'}] ${item.text}`).join('\n')}`,
+          `证据：\n${snapshot.evidence.map((item) => `- ${item.id} ${item.kind} ${item.ref}${item.tip === null ? '' : ` @${item.tip}`}${item.stale ? ' [stale]' : ''}${item.self ? ' [自述，非实测]' : ''}`).join('\n') || '（无）'}`,
+          '对照目标与验收标准判断证据是否足以支持「已交付」，然后只调用一次 mission_verdict：verdict=pass 或 object；basis 必须逐字引用目标中的原话；object 时必须给 reason（哪条验收/证据不足）与 fix（最小补充动作）。',
+        ].join('\n')
+        const started = await options.startReview({
+          agent: (exec as { agent?: unknown } | undefined)?.agent,
+          signal: (exec as { signal?: AbortSignal } | undefined)?.signal,
+          missionId: open.id,
+          brief,
+        })
+        if (started === null || typeof started.reviewerSessionId !== 'string' || started.reviewerSessionId === '') {
+          fail('REVIEW_UNAVAILABLE', 'could not start a reviewer subagent', 'check the subagents service and provider, or run without the review requirement')
+        }
+        await writeReviewRequest(store, started.reviewerSessionId, {
+          coordinatorSessionId: sessionId,
+          missionId: open.id,
+          digest,
+          requestedAt: now().toISOString(),
+        })
+        await append(sessionId, {
+          kind: 'mission/review-requested',
+          missionId: open.id,
+          reviewerSessionId: started.reviewerSessionId,
+          digest,
+        })
+        const next = await readStates(sessionId)
+        return encodeSnapshot(snapshotOf(next, currentHead, now().toISOString()))
+      })
+    },
+  }
+
+  const verdict: MissionTool = {
+    name: 'mission_verdict',
+    description:
+      'Record the reviewer verdict for a mission whose review this session was asked to perform. Only a session that mission_review started may call it. '
+      + 'verdict is pass or object; basis must quote the goal verbatim; object requires reason and fix. Returns a small JSON acknowledgement.',
+    parameters: {
+      type: 'object',
+      additionalProperties: false,
+      required: ['verdict', 'basis'],
+      properties: {
+        verdict: {
+          type: 'string',
+          enum: ['pass', 'object'],
+          description: 'pass = the evidence supports every criterion; object = something diverges.',
+        },
+        basis: {
+          type: 'string',
+          description: 'The goal words this verdict relies on, quoted verbatim from the goal.',
+        },
+        reason: {
+          type: 'string',
+          description: 'Required for object: which criterion or piece of evidence diverges.',
+        },
+        fix: {
+          type: 'string',
+          description: 'Required for object: the smallest action that would resolve it.',
+        },
+      },
+    },
+    output: textOutput,
+    async execute(args, exec): Promise<string> {
+      const input = (args ?? {}) as Record<string, unknown>
+      const reviewerSessionId = sessionOf(exec, options.sessionId)
+      const request = await readReviewRequest(store, reviewerSessionId)
+      if (request === null) {
+        fail('NO_REVIEW_REQUEST', 'this session has no pending review request', 'mission_review must be called by the coordinator first')
+      }
+      const kind = input.verdict
+      if (kind !== 'pass' && kind !== 'object') {
+        fail('BAD_OUTCOME', 'verdict must be pass or object', 'pass or object')
+      }
+      const basis = textArg(input.basis, 'basis', 400)
+      const reason = input.reason === undefined ? null : textArg(input.reason, 'reason', 400)
+      const fix = input.fix === undefined ? null : textArg(input.fix, 'fix', 400)
+      if (kind === 'object' && (reason === null || fix === null)) {
+        fail('BAD_ARGUMENT', 'object requires reason and fix', 'say which criterion diverges and the smallest fix')
+      }
+      const coordinator = request.coordinatorSessionId
+      return withLock(store.fileFor(coordinator), async () => {
+        const states = (await store.read(coordinator)).events
+        const all = replayAll(states)
+        const target = all.find((state) => state.id === request.missionId)
+        if (target === undefined) fail('NO_MISSION', 'the reviewed mission no longer exists', 'ask the coordinator to start a new mission')
+        if (target.closed) fail('MISSION_CLOSED', 'the reviewed mission is already closed', 'nothing to record')
+        const snapshot = snapshotOf(all, await head(exec), now().toISOString())
+        const digest = digestOf(snapshot)
+        if (digest !== request.digest) {
+          await clearReviewRequest(store, reviewerSessionId)
+          fail('REVIEW_STALE', 'the card changed after this review was requested', 'the coordinator must call mission_review again')
+        }
+        const normalize = (value: string): string => value.toLowerCase().replace(/\s+/gu, ' ').trim()
+        if (!normalize(target.goal).includes(normalize(basis))) {
+          fail('BASIS_NOT_IN_GOAL', 'basis must quote the goal verbatim', 'copy the relevant words from the mission goal into basis')
+        }
+        await append(coordinator, {
+          kind: 'mission/verdict',
+          missionId: target.id,
+          reviewerSessionId,
+          verdict: kind,
+          basis,
+          digest,
+          ...reason === null ? {} : { reason },
+          ...fix === null ? {} : { fix },
+        })
+        await clearReviewRequest(store, reviewerSessionId)
+        return JSON.stringify({ ok: true, missionId: target.id, verdict: kind })
+      })
+    },
+  }
+
   const close: MissionTool = {
     name: 'mission_close',
     description:
@@ -581,6 +740,18 @@ export function createTools(
           )
         }
         requirePlan(open)
+        if (reviewRequired()) {
+          const digest = digestOf(snapshot)
+          if (open.verdict === null) {
+            fail('REVIEW_REQUIRED', 'delivered needs a reviewer verdict (review: required)', 'call mission_review and wait for the reviewer to call mission_verdict')
+          }
+          if (open.verdict.digest !== digest) {
+            fail('REVIEW_STALE', 'evidence changed after the reviewer verdict', 'call mission_review again for a fresh verdict')
+          }
+          if (open.verdict.status === 'object') {
+            fail('REVIEW_OBJECTED', `the reviewer objected: ${open.verdict.reason ?? 'no reason'}`, `fix: ${open.verdict.fix ?? 'address the objection'}, then call mission_review again`)
+          }
+        }
         acceptedBy = 'auto'
         if (acceptance() === 'user') {
           if (options.askAcceptance === undefined) {
@@ -647,5 +818,5 @@ export function createTools(
     },
   }
 
-  return [start, plan, evidence, status, close]
+  return [start, plan, evidence, status, requestReview, verdict, close]
 }

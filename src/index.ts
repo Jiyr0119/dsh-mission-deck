@@ -17,7 +17,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import { ACCEPTANCE_MAX } from './shared'
 import { MissionStore, defaultJournalDir } from './host/store'
-import { createTools, type AcceptanceAnswer, type AcceptanceQuestion, type MissionTool } from './host/tools'
+import { createTools, type AcceptanceAnswer, type AcceptanceQuestion, type MissionTool, type ReviewStartRequest } from './host/tools'
 import { createDeckCommand } from './host/command'
 import { readField, type ConfigField } from './host/config'
 import { MissionDeckService } from './host/remote'
@@ -46,6 +46,10 @@ export interface MissionDeckConfig {
   readonly gate?: ConfigField<string>
   /** Delivery acceptance: `auto` (default) or `user` (delivered is confirmed through userQuestions). */
   readonly acceptance?: ConfigField<string>
+  /** Reviewer requirement: `off` (default) or `required` (delivered needs a fresh pass verdict). */
+  readonly review?: ConfigField<string>
+  /** Subagent provider used for the reviewer (default `spawn`). */
+  readonly reviewProvider?: ConfigField<string>
 }
 
 /** Persisted settings, in form order. */
@@ -54,11 +58,46 @@ export const Config = z.object({
   maxAcceptance: z.number().default(ACCEPTANCE_MAX).min(1).max(ACCEPTANCE_MAX).step(1).volatile(),
   gate: z.string().default('off').volatile(),
   acceptance: z.string().default('auto').volatile(),
+  review: z.string().default('off').volatile(),
+  reviewProvider: z.string().default('spawn').volatile(),
 })
 
 /** Option labels of the human acceptance question; only the exact accept label records. */
 const ACCEPT_LABEL = '接受交付 · Accept delivery'
 const REJECT_LABEL = '暂不接受 · Keep open'
+
+/**
+ * Launch a reviewer subagent through the platform's subagents service.
+ *
+ * The reviewer runs in its own child session and is told, in the brief, to answer only
+ * through `mission_verdict`; the mapping written by `mission_review` is the only thing
+ * that lets that child session record a verdict.
+ * @param ctx - plugin context.
+ * @param provider - subagent provider name.
+ * @returns a starter that returns the child session id, or null when unavailable.
+ */
+function reviewerStarter(ctx: Context, provider: () => string): (request: ReviewStartRequest) => Promise<{ reviewerSessionId: string } | null> {
+  return async (request) => {
+    const subagents = ctx.get('subagents') as { startActivation?: (spec: unknown) => Promise<{ childId?: unknown }> } | undefined
+    if (subagents?.startActivation === undefined || request.agent === undefined) return null
+    try {
+      const activation = await subagents.startActivation({
+        provider: provider(),
+        label: `mission-review-${request.missionId}`,
+        name: 'mission-reviewer',
+        parent: request.agent,
+        delivery: 'parent',
+        signal: request.signal ?? new AbortController().signal,
+        prompt: [{ type: 'text', text: request.brief }],
+      })
+      const childId = activation?.childId
+      return typeof childId === 'string' && childId !== '' ? { reviewerSessionId: childId } : null
+    } catch (error) {
+      console.warn('[mission-deck] could not start the reviewer subagent:', error)
+      return null
+    }
+  }
+}
 
 /**
  * Resolve the `userQuestions` service lazily on every question: the service may mount
@@ -170,7 +209,11 @@ export default {
       ctx.inject(['tools'], (scope) => {
         const tools = scope as unknown as { tools: { register(tool: unknown): () => void } }
         const disposers: Array<() => void> = []
-        for (const tool of createTools(store, config, { cwd: cwdOfExec, askAcceptance: userAcceptance(ctx) }) as MissionTool[]) {
+        const startReview = reviewerStarter(ctx, () => {
+          const configured = readField(config.reviewProvider, 'spawn').trim()
+          return configured === '' ? 'spawn' : configured
+        })
+        for (const tool of createTools(store, config, { cwd: cwdOfExec, askAcceptance: userAcceptance(ctx), startReview }) as MissionTool[]) {
           try {
             disposers.push(tools.tools.register(tool))
           } catch (error) {

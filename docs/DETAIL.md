@@ -91,6 +91,13 @@ session id / working directory:
 - Model entry: `mission_start({ resumeFrom: '<id>' | 'last' })`; an unknown card is refused with `CARD_NOT_FOUND`.
 - Snapshot, chat card, text card and Markdown export all show `resumedFrom` (the card renders a "resumed from" row).
 
+## Reviewer subagent (`review: required`, v0.6)
+
+- `mission_review()`: requires every criterion to be covered by fresh measured evidence; starts a reviewer subagent (`subagents.startActivation`, provider `spawn` by default) with a fixed read-only brief (goal, acceptance, evidence, "call only mission_verdict"); records `mission/review-requested` with the evidence digest and a mapping `reviews/<reviewerSessionId>.json`.
+- `mission_verdict(verdict, basis, reason?, fix?)`: only the mapped reviewer session may call it; `basis` must quote the goal verbatim; `object` requires `reason` + `fix`; a digest mismatch is `REVIEW_STALE`; the verdict lands in the coordinator's journal and the mapping is cleared.
+- Gate `review: required`: `mission_close(delivered)` needs a fresh `pass` for the current digest. `REVIEW_REQUIRED` (none), `REVIEW_STALE` (evidence changed), `REVIEW_OBJECTED` (objection), `REVIEW_UNAVAILABLE` (no channel).
+- Card / text card / export show the review state (requested / passed / objected + fresh). `review: off` by default; `mission_review` can still be run on demand.
+
 ## System prompt
 
 `ctx.systemPrompt.section({ name: 'mission-deck:usage', order: 16000 })`, about 190 characters, once per session: freeze acceptance before a multi-step task, record evidence as work lands, check `mission_status` before claiming completion, close with `mission_close` (delivered needs full coverage, otherwise partial/abandoned). A question answerable in one line needs no mission.
@@ -104,6 +111,9 @@ session id / working directory:
 - In-process per-file serialization covers read-check-append, so two open missions or duplicate evidence ids cannot be created by racing calls.
 
 ## Known limits
+
+- The reviewer child inherits the caller's tool set (the brief says read-only, but there is no platform-level tool whitelist); its session id authorizes `mission_verdict` only through the mapping file;
+- `mission_review` starts one reviewer per call; old mappings do not expire on their own (once a newer request replaces the digest, an old reviewer gets `REVIEW_STALE`);
 
 - Resume copies only the goal and acceptance criteria; evidence, plan and history start over. Cards are addressed by mission id, not searched by keyword;
 - The archive keeps the newest 100 index rows; Markdown card files are not pruned automatically;

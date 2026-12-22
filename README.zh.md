@@ -54,6 +54,8 @@ dsh plugin --profile desktop add @jiyr0119/dsh-mission-deck
 | `maxAcceptance` | `12` | 单个任务最多冻结的验收条数 |
 | `gate` | `off` | `user`：`mission_evidence` 与 `delivered` 关闭前必须由用户 `/deck approve` 计划 |
 | `acceptance` | `auto` | `user`：`delivered` 关闭经 `userQuestions` 固定选项由用户确认 |
+| `review` | `off` | `required`：`delivered` 需要针对当前证据摘要的新鲜 `pass` 复核结论 |
+| `reviewProvider` | `spawn` | 复核子 agent 使用的子代理 provider |
 
 ## 它怎么让模型「自觉」
 
@@ -96,8 +98,9 @@ dsh plugin --profile desktop add @jiyr0119/dsh-mission-deck
 - **v0.2（当前）**：`mission_close` + 多任务历史 + `/deck list/export` + 右侧栏「任务」面板 + 系统提示 nudge；
 - **v0.3**：只读「团队快照」——上下文预算、本会话蜂群、本仓库 Tower 任务；
 - **v0.4**：`mission_plan` 计划提交 + `gate: user` 用户批准（`/deck approve`/`reject`）+ `acceptance: user` 人类接受（`userQuestions` 固定选项）；
-- **v0.5（当前）**：跨会话卡片归档（`cards/`）+ `/deck cards` / `/deck resume` + `mission_start({resumeFrom})`；
-- 之后可选：记忆插件写回、v0.6 审计者子 agent。
+- **v0.5**：跨会话卡片归档（`cards/`）+ `/deck cards` / `/deck resume` + `mission_start({resumeFrom})`；
+- **v0.6（当前）**：复核子 agent（`mission_review` / `mission_verdict`）+ `review: required` 门禁；
+- 之后：UI 规范统一、记忆插件写回。
 
 ## 和 Tower 的区别
 
