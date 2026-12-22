@@ -64,6 +64,22 @@ dsh plugin --profile desktop add @jiyr0119/dsh-mission-deck
 - v0.3：可选计划门禁（`mission_plan` / `mission_verdict`，默认关）；
 - v0.4：只读适配器，把 swarm / tower / context 的状态聚合进同一张卡。
 
+## 和 Tower 的区别
+
+和 `dsh-tower` 的关系：只在「证据 + 完成门禁」上重叠，其余不重复——我们不做 worktree、合并门禁、评审轮次，也不接管会话。任务舱更轻、不依赖 Git，适合任意多步交付；Tower 更适合多 agent 的代码分支交付。完整对比与「还要借鉴什么」见 [docs/COMPARISON.zh.md](./docs/COMPARISON.zh.md)。
+
+<!-- family:start -->
+## DSH 插件系列
+
+同一作者（@jiyr0119）的其余插件（GitHub · npm）：
+
+- [工作区文件检索 · Workspace Explorer](https://github.com/Jiyr0119/dsh-workspace-explorer) · [npm](https://www.npmjs.com/package/@jiyr0119/dsh-workspace-explorer) — 右侧栏文件树、搜索、@ 引用与冲突检测编辑
+- [Git 审阅 · Git Review](https://github.com/Jiyr0119/dsh-git-review) · [npm](https://www.npmjs.com/package/@jiyr0119/dsh-git-review) — 右侧栏逐文件 diff、按 hunk 暂存提交
+- [本地服务控制台 · Service Console](https://github.com/Jiyr0119/dsh-service-console) · [npm](https://www.npmjs.com/package/@jiyr0119/dsh-service-console) — 发现本地端口与服务，安全查看/停止/重启
+- [写入前审阅闸门 · Write Gate](https://github.com/Jiyr0119/dsh-write-gate) · [npm](https://www.npmjs.com/package/@jiyr0119/dsh-write-gate) — write / edit / apply_patch 执行前人工放行或拒绝
+- [插件起步模板 · Plugin Starter](https://github.com/Jiyr0119/dsh-plugin-starter) · [npm](https://www.npmjs.com/package/@jiyr0119/dsh-plugin-starter) — 原生插件 Host/Client 脚手架与构建测试模板
+<!-- family:end -->
+
 ## 许可
 
 MIT

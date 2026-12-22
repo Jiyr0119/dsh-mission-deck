@@ -57,6 +57,22 @@ The plugin does not force tool calls. Two things make it likely: a ~190-characte
 - v0.3: optional plan gate (`mission_plan` / `mission_verdict`, off by default);
 - v0.4: read-only adapters that fold swarm / tower / context state into the same card.
 
+## How it relates to Tower
+
+It overlaps with `dsh-tower` only on evidence + a completion gate. Mission Deck does not do worktrees, merge gates, review rounds or session takeover; it is lighter, needs no git and fits any multi-step delivery, while Tower is the stronger tool for multi-agent code delivery on branches. Full comparison and what is worth borrowing next: [docs/COMPARISON.md](./docs/COMPARISON.md).
+
+<!-- family:start -->
+## More DSH plugins by @jiyr0119
+
+GitHub · npm:
+
+- [Workspace Explorer](https://github.com/Jiyr0119/dsh-workspace-explorer) · [npm](https://www.npmjs.com/package/@jiyr0119/dsh-workspace-explorer) — right-sidebar file tree, search, @ references and conflict-checked editing
+- [Git Review](https://github.com/Jiyr0119/dsh-git-review) · [npm](https://www.npmjs.com/package/@jiyr0119/dsh-git-review) — right-sidebar per-file diff and hunk staging
+- [Service Console](https://github.com/Jiyr0119/dsh-service-console) · [npm](https://www.npmjs.com/package/@jiyr0119/dsh-service-console) — discover local services and ports, inspect/stop/restart safely
+- [Write Gate](https://github.com/Jiyr0119/dsh-write-gate) · [npm](https://www.npmjs.com/package/@jiyr0119/dsh-write-gate) — human approval before write/edit/apply_patch runs
+- [Plugin Starter](https://github.com/Jiyr0119/dsh-plugin-starter) · [npm](https://www.npmjs.com/package/@jiyr0119/dsh-plugin-starter) — native plugin Host/Client scaffold with build and test tooling
+<!-- family:end -->
+
 ## License
 
 MIT
