@@ -15,7 +15,7 @@
  *
  * @module @jiyr0119/dsh-mission-deck/client
  */
-import type { JSX } from 'react'
+import { Component, type JSX, type ReactNode } from 'react'
 import { CARD_TOOL_NAMES, PACKAGE_NAME, TAB_KIND } from '../shared'
 import { MissionCard, type ToolviewProps } from './card'
 import { DICTS, LOCALE_IDS } from './locales'
@@ -27,6 +27,14 @@ import {
   type MissionFace,
   type RemoteLike,
 } from './remote'
+
+/** Render-error boundary: one broken card or panel must not unmount the DSH shell. */
+class SafeBoundary extends Component<{ fallback: ReactNode, children?: ReactNode }, { failed: boolean }> {
+  state = { failed: false }
+  static getDerivedStateFromError(): { failed: boolean } { return { failed: true } }
+  componentDidCatch(error: unknown): void { console.error(`[${NS}] render error caught:`, error) }
+  render(): ReactNode { return this.state.failed ? this.props.fallback : this.props.children }
+}
 
 /** Locale namespace: unique per plugin, never a built-in id. */
 const NS = 'dsh-mission-deck'
@@ -116,7 +124,11 @@ export function apply(ctx: CtxLike): void {
   // ---------- chat tool cards ----------
   for (const tool of CARD_TOOL_NAMES) {
     try {
-      const component = (props: ToolviewProps) => <MissionCard {...props} t={props.t ?? translate} />
+      const component = (props: ToolviewProps) => (
+        <SafeBoundary fallback={null}>
+          <MissionCard {...props} t={props.t ?? translate} />
+        </SafeBoundary>
+      )
       registerSlot(
         ctx,
         slots,
@@ -217,7 +229,11 @@ export function apply(ctx: CtxLike): void {
         inject: () => ({
           snapshot: (sessionId: string) => callSnapshot(face, sessionId),
         }),
-      }, ((props: PanelProps) => <MissionPanel {...props} />) as never)
+      }, ((props: PanelProps) => (
+        <SafeBoundary fallback={<p style={{ margin: 0, padding: '12px 14px', fontSize: 12.5, color: 'var(--dsw-alias-state-error-primary, #f16d6d)' }}>{translate('panel.error')}</p>}>
+          <MissionPanel {...props} />
+        </SafeBoundary>
+      )) as never)
 
       const disposeTitle = registerSlot(scope as never, slots, {
         name: 'sidebar.right.pane.tab.title',
