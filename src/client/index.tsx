@@ -284,9 +284,9 @@ export function apply(ctx: CtxLike): void {
   // ---------- composer dock: the card stays visible during the conversation ----------
   try {
     registerSlot(ctx, slots, {
-      name: 'conversation.composer.dock',
+      name: 'conversation.input.dock',
       id: 'mission-deck-dock',
-      order: 7,
+      order: 11,
       locale: NS,
       priority: SIDEBAR_PRIORITY,
       inject: () => ({

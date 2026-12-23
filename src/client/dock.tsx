@@ -1,8 +1,9 @@
 /**
- * The composer-dock mission strip (v0.7).
+ * The input-dock mission strip (v0.7).
  *
- * Shown inside the conversation, right above the composer, whenever the current
- * conversation has a mission: status, goal, coverage, and a button that opens the
+ * Registered in `conversation.input.dock` — full-width entries above the composer card,
+ * the same place dsh-service-console puts its background-services bar. Shown whenever the
+ * current conversation has a mission: status, goal, coverage, and a button that opens the
  * full card in the right sidebar. When a mission first appears for the session, the
  * deck tab opens once by itself (the user asked for the card to be visible by default
  * while working); the strip stays as the always-available entry.

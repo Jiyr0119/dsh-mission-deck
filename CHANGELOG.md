@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.6.4 — 2026-12-23
+
+### Changed
+
+- The mission strip moved from `conversation.composer.dock` (below the composer) to **`conversation.input.dock`** (full-width, above the composer) — the same slot `dsh-service-console` uses for its background-services bar; order 11 sits next to it (service-console 10, goal 10, queue 20).
+- README wording updated: strip is above the composer.
+
 ## 0.6.3 — 2026-12-23
 
 ### Added

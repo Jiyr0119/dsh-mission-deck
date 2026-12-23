@@ -48,7 +48,7 @@ The plugin registers one short standing instruction through `systemPrompt.sectio
 
 - **Chat card**: per-criterion `✓ / ~ / ○`, evidence kind and fingerprint, stale rows highlighted; after close, the outcome and summary are shown;
 - **Right-sidebar Missions panel** (v0.2): follows the current conversation, polls the Host journal every 2.5 s, read-only; a failed poll keeps the previous card and shows a retry line.
-- **Composer mission strip** (v0.6.3): appears by itself above the composer whenever the conversation has a mission (status + goal + coverage + "Open card"), and the Missions tab auto-opens the first time a mission appears — no manual entry needed.
+- **Mission strip above the composer** (v0.6.3, `conversation.input.dock`, same place as Service Console's bar): appears by itself whenever the conversation has a mission (status + goal + coverage + "Open card"), and the Missions tab auto-opens the first time a mission appears — no manual entry needed.
 
 ## Boundaries
 
