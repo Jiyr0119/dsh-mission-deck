@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.6.3 — 2026-12-23
+
+### Added
+
+- **Composer-dock mission strip**: one line above the composer shows the mission (status, goal, covered/total) whenever the current conversation has a mission, with an "Open card ↗" button. It appears by itself — no need to open the sidebar first.
+- **Auto-open the deck tab**: the right-sidebar 任务 tab opens once by itself the first time a mission appears in a conversation.
+- New locale keys `dock.label` / `dock.open` (zh/en).
+
 ## 0.6.2 — 2026-12-22
 
 **适配 DSH 0.3.0-rc.4（适配最新 RC）。** 平台依赖升到 DSH 0.3.0-rc.4（devDependency dsh-typert-protocol），测试/构建/冒烟全部通过。

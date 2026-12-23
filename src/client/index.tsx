@@ -20,6 +20,7 @@ import { CARD_TOOL_NAMES, MISSION_NAMESPACE, PACKAGE_NAME, TAB_KIND } from '../s
 import { MissionCard, type ToolviewProps } from './card'
 import { DICTS, LOCALE_IDS } from './locales'
 import { MissionPanel, type PanelProps } from './panel'
+import { MissionDock, type DockProps } from './dock'
 import { registerSlot, type SlotsLike } from './register-slot'
 import {
   MISSION_CONTRIBUTION,
@@ -158,6 +159,7 @@ export function apply(ctx: CtxLike): void {
 
   // ---------- right-sidebar panel ----------
   let face: MissionFace | null = null
+  let nav: SidebarRightLike | null = null
   try {
     // Mount the Handwritten Host-for-Client contribution first: the panel cannot read
     // anything until the namespace service exists. A failure here leaves the panel in its
@@ -205,6 +207,7 @@ export function apply(ctx: CtxLike): void {
         effect(fn: () => (() => void) | void): unknown
       }
       const tabs = services.sidebarRightTabs
+      nav = services.sidebarRight ?? null
       if (tabs === undefined) return
 
       // The tab type is its own registry cell: a second live copy would throw, so it
@@ -276,5 +279,28 @@ export function apply(ctx: CtxLike): void {
   } catch (error) {
     // Older composition without the right sidebar: chat cards still mount.
     console.warn(`[${NS}] right sidebar unavailable; the panel tab is not mounted:`, error)
+  }
+
+  // ---------- composer dock: the card stays visible during the conversation ----------
+  try {
+    registerSlot(ctx, slots, {
+      name: 'conversation.composer.dock',
+      id: 'mission-deck-dock',
+      order: 7,
+      locale: NS,
+      priority: SIDEBAR_PRIORITY,
+      inject: () => ({
+        snapshot: (sessionId: string) => callSnapshot(face, sessionId),
+        openDeck: () => {
+          try {
+            nav?.openTab?.(TAB_KIND)
+          } catch {
+            /* the sidebar may be unavailable in this shell */
+          }
+        },
+      }),
+    }, ((props: DockProps) => <MissionDock {...props} />) as never)
+  } catch (error) {
+    console.warn(`[${NS}] composer dock unavailable; the mission strip is not mounted:`, error)
   }
 }
