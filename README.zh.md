@@ -9,13 +9,13 @@
 [![Awesome DSH Plugin](https://awesome-dsh-plugin.com/badge.svg)](https://awesome-dsh-plugin.com)
 <!-- badges:end -->
 
-> 会话语义级任务卡：开任务时冻结验收标准，每交一次活记一条证据，HEAD 变了自动标 stale，关闭时校验覆盖。
+> 会话语义级任务卡：开任务时冻结验收标准，每交一次活记一条证据，实测证据在 Git 仓库自动绑定 HEAD、没有可验证指纹就标不可验证，HEAD 变了自动标 stale，关闭时校验覆盖。
 
 DSH 里最贵的一句话是「做完了」。任务舱不替你判断，它只做四件事：
 
 1. **冻结**：开任务时把目标（引用你的原话）和验收标准写下来，之后谁都改不了；
-2. **记账**：每交付一次记一条证据，实测（test / file / commit / review）和自述（note）分开显示，指纹对不上当前 HEAD 就标 `stale`；
-3. **校验关闭**：`mission_close` 只有在每条验收都被新鲜实测证据覆盖时才肯记「已交付」，否则只能 `partial` / `abandoned` 并写原因；
+2. **记账**：每交付一次记一条证据，实测（test / file / commit / review）与自述（note）分开显示；Git 仓库里没传 `tip` 的实测证据自动绑定当前 HEAD，没有可验证指纹（或 HEAD 未知）的记为**不可验证**、永远不算覆盖；指纹对不上当前 HEAD 就标 `stale`；
+3. **校验关闭**：`mission_close` 只有在每条验收都被新鲜实测证据覆盖、且配置的门禁都通过时才肯记「已交付」，否则只能 `partial` / `abandoned` 并写原因；卡片上的 `canClose` 与这些门禁一致；
 4. **回读**：`/deck status`、`/deck export` 或右侧栏「任务」面板从日志重放任务卡，会话断了也不丢；已关闭的任务进入 `history`。
 
 ## 安装
@@ -26,16 +26,51 @@ dsh plugin --profile desktop add @jiyr0119/dsh-mission-deck
 
 或在 DSH **插件 → 添加插件** 里粘贴本仓库地址。装好后重启 DSH。
 
-## 四个工具
+## 七个工具
 
 | 工具 | 作用 |
 |---|---|
-| `mission_start(goal, acceptance[], resumeFrom?)` | 开任务，冻结 1–12 条验收标准；传 `resumeFrom`（任务 id 或 `last`）可续接已归档任务卡 |
-| `mission_evidence(kind, ref, tip?, note?, acceptance?)` | 记一条证据；`note` 只算自述；带 commit `tip` 时随 HEAD 变化标 stale |
-| `mission_status()` | 读回任务卡（JSON，聊天里渲染成卡片，面板用同一份数据） |
-| `mission_close(outcome, summary?)` | 关闭任务；`delivered` 需全部覆盖，否则报错让你改用 `partial` / `abandoned` |
+| `mission_start(goal, acceptance[], resumeFrom?)` | 开任务，冻结 1–12 条验收标准。参数 schema 用 `oneOf` 暴露 `goal` + `acceptance` 或 `resumeFrom`（任务 id 或 `last`）两种入口，只接受二者之一，`resumeFrom` 单独传。 |
+| `mission_plan(steps, basis)` | 提交计划（1–12 步 + 必须引用目标原话的 `basis`）；`gate: user` 时要等用户 `/deck approve`。 |
+| `mission_evidence(kind, ref, tip?, note?, acceptance?)` | 记一条证据；`note` 只算自述。Git 仓库里没传 `tip` 的实测证据自动绑定会话当前 HEAD；没有可验证指纹（或 HEAD 未知）的记为 `unverifiable`，不算覆盖。`file` 的引用必须是真实存在的普通文件（按会话工作目录解析，否则 `FILE_NOT_FOUND`）。显式 `tip` 会校验为仓库里的真实提交（否则 `TIP_NOT_COMMIT`）；HEAD 走过它之后该行标 `stale`。 |
+| `mission_status()` | 读回任务卡（JSON，聊天里渲染完整卡片）。 |
+| `mission_close(outcome, summary?)` | 关闭任务；`delivered` 需全部验收被新鲜实测证据覆盖且通过门禁（`gate: user` 需已批计划；`review: required` 需新鲜 `pass`；`acceptance: user` 需用户确认），否则报错让你改用 `partial` / `abandoned` 并写 `summary`。 |
+| `mission_review()` | 通过 `subagents.startActivation` 拉起一个只读复核子 agent，附固定简报（目标、验收、证据，只能调 `mission_verdict`）；记录 `review-requested` 与证据摘要。要求全部验收先被覆盖。 |
+| `mission_verdict(verdict, basis, reason?, fix?)` | 仅复核会话可调：`pass` 或 `object`；`basis` 必须逐字引用目标原话，`object` 时必须给 `reason` + `fix`。绑定当前复核请求指定的 reviewer 会话；被新一轮复核取代的旧 reviewer 会被拒绝（`NO_REVIEW_REQUEST`）。 |
 
-命令：`/deck status` 打印文本卡片，`/deck list` 列出历史任务，`/deck export` 导出 Markdown，`/deck plan` 看计划，`/deck approve [planId]` / `/deck reject [planId]` 由你拍板待批准的计划，`/deck cards` 列出归档卡，`/deck resume [id|last]` 续接归档卡，`/deck help` 看说明。**开始任务不用命令**：直接说要交付什么，模型（按常驻提示）会调 `mission_start`；如果它没调，直接说「用任务舱开一个任务」即可。
+命令：`/deck status` 打印文本卡片，`/deck list` 列出本会话任务（含已关闭），`/deck export` 导出 Markdown，`/deck plan` 看计划，`/deck approve [planId]` / `/deck reject [planId]` 由你拍板待批准的计划，`/deck cards` 列出归档卡，`/deck resume [id|last]` 续接归档卡，`/deck help` 看说明。`/deck` 用**当前会话的工作目录**（不是宿主 cwd）取 HEAD、匹配归档卡，并与工具共享同一个进程内 journal 锁。**开始任务不用命令**：直接说要交付什么，模型（按常驻提示）会调 `mission_start`；如果它没调，直接说「用任务舱开一个任务」即可。
+
+## 它怎么让模型「自觉」
+
+插件通过 `systemPrompt.section` 注册一段简短的常驻系统提示——每个会话只出现一次，不是每步重复：多步任务先冻结验收；需要计划时调 `mission_plan`（`gate: user` 时要等 `/deck approve`）；每完成一项可验证的工作就记证据（实测在 Git 仓库自动绑定 HEAD，无指纹不算覆盖，HEAD 变了标 stale）；需要时发起复核；声称完成前查 `mission_status`；收尾 `mission_close`（`delivered` 需全覆盖并过门禁，否则 `partial` / `abandoned` 并写 summary）。一句话能答的问题不用开任务。
+
+## 界面
+
+- **聊天内卡片**：验收逐条 `✓ / ! / ~ / ? / ○`（已覆盖 / 证据已过期 / 自述 / 不可验证 / 无证据），显示证据类型、指纹、结果、计划、复核、接受与历史状态，stale 与不可验证整行标黄；`mission_status` 与 `mission_close` 显示**完整卡**；高频工具 `mission_start`、`mission_evidence`、`mission_plan`、`mission_review` 只显示**一行紧凑摘要**（状态、目标、覆盖数、证据数；有不可验证证据时追加琥珀色的不可验证条数）——完整明细随时用 `mission_status` 或面板查看。
+- **右侧栏「任务」面板**（v0.2）：跟着当前会话走，2.5 秒轮询 Host 任务日志，只读；读取失败保留上一张卡并显示重试行。
+- **输入框上方的任务条**（v0.6.3，`conversation.input.dock`，与服务控制台同一位置）：对话里有**未关闭**任务时才出现（状态 + 目标 + 覆盖率 + 「打开任务卡」；待确认交付的任务仍显示），任务关闭后在下一次 3 秒轮询时消失。v0.7 不再自动打开右侧栏「任务」标签页：首次出现任务只显示任务条，点「打开任务卡」才会打开面板。
+
+## 边界
+
+- **只读账本**：唯一的写是本会话的 journal（`0600`）、关闭时归档到同一 journal 目录的 `cards/`（`0600`），以及复核待定期间的 reviewer 映射 `reviews/`（`0600`）；reviewer 的裁决经该映射写入协调者 journal。插件不改会话日志、不写工作区、自身不发起网络请求。唯一在别处启动的东西是 `mission_review` 通过 Host 的 `subagents` 服务拉起的一个复核子 agent。
+- **不做编排**：不编排工作流、不合并代码、不创建 worktree、不接管会话（那是 swarm / Tower 的地盘）。复核只是对任务卡的只读判断，不是分支评审：简报要求 reviewer 只读、只调 `mission_verdict`，但平台层没有工具白名单——子会话继承调用方的工具集。
+- **不替代 goal / todo**：goal 管「要不要继续跑」，todo 管「下一步做什么」，任务舱只管「交付与证据」。
+- **journal 是实时账本，归档是副本**：`~/.dsh/mission-deck/<会话 id>-<hash>.jsonl`（`0600`；可用 `dataDir` 覆盖）是当前任务卡的来源。会话日志里保留了每次工具调用的原文，但任务卡不会自动从会话日志重建——删掉 journal 即丢当前任务卡历史（已关闭并写入 `cards/` 的归档副本仍在）。读到坏行会跳过并计数，不会让工具调用失败。
+- **面板走插件自己的 Typert Remote 命名空间** `jiyr0119MissionDeck`：`snapshot(sessionId)` 取任务卡、`team(sessionId)` 取只读邻居；`sessionId` 由网关按会话授权，服务不枚举会话。
+- **HEAD 取自当前会话的工作目录**（只有平台拿不到会话目录时才回退宿主 cwd）；`/deck`、面板与工具读同一个目录、共享同一个进程内锁，因此对 stale 与覆盖的判断一致。非 Git 仓库没有 HEAD：实测证据一律**不可验证**、不算覆盖，`delivered` 不可达——这种工作区请用 `partial` / `abandoned` 并在 summary 说明。`delivered` 需要指纹可验证的实测证据。
+
+## 配置（profile 的 `cordis.patch.yml` → `mission-deck` 行）
+
+| 字段 | 默认 | 含义 |
+|---|---|---|
+| `dataDir` | `''` | journal 目录，空 = `<DSH_HOME>/mission-deck` |
+| `maxAcceptance` | `12` | 单个任务最多冻结的验收条数 |
+| `gate` | `off` | `user`：`mission_evidence` 与 `delivered` 关闭在用户 `/deck approve` 批准计划前一律拒绝 |
+| `acceptance` | `auto` | `user`：`delivered` 关闭经 `userQuestions` 固定选项由用户确认 |
+| `review` | `off` | `required`：`delivered` 需要针对当前证据摘要的新鲜 `pass` 复核结论 |
+| `reviewProvider` | `spawn` | 复核子 agent 使用的子代理 provider |
+
+快照里的 `canClose` 与关闭门禁同一口径：`gate: user` 下计划未批为 false；`review: required` 下没有新鲜 `pass`（缺失、过期或异议）为 false；`acceptance: user` 下卡片上恒为 false，因为关闭时仍需用户确认。
 
 ## 面板里的团队快照（v0.3）
 
@@ -47,66 +82,38 @@ dsh plugin --profile desktop add @jiyr0119/dsh-mission-deck
 
 不 import 任何插件，只读文件与服务；任何一个不存在都返回 `null`，面板照常显示任务卡。
 
-## 配置（profile 的 `cordis.patch.yml` → `mission-deck` 行）
-
-| 字段 | 默认 | 含义 |
-|---|---|---|
-| `dataDir` | `''` | journal 目录，空 = `<DSH_HOME>/mission-deck` |
-| `maxAcceptance` | `12` | 单个任务最多冻结的验收条数 |
-| `gate` | `off` | `user`：`mission_evidence` 与 `delivered` 关闭前必须由用户 `/deck approve` 计划 |
-| `acceptance` | `auto` | `user`：`delivered` 关闭经 `userQuestions` 固定选项由用户确认 |
-| `review` | `off` | `required`：`delivered` 需要针对当前证据摘要的新鲜 `pass` 复核结论 |
-| `reviewProvider` | `spawn` | 复核子 agent 使用的子代理 provider |
-
-## 它怎么让模型「自觉」
-
-插件注册一段常驻系统提示（`systemPrompt.section`，约 200 字），告诉模型：多步骤任务先 `mission_start`；每完成一项可验证的工作就 `mission_evidence`；声称完成前 `mission_status`；收尾 `mission_close`。一段话，只在会话里出现一次，不是每步重复。
-
-## 界面
-
-- **聊天内卡片**：验收逐条 `✓ / ~ / ○`，证据类型与指纹，stale 整行标黄；关闭后显示 outcome 与 summary；
-- **右侧栏「任务」面板**（v0.2）：跟着当前会话走，2.5 秒轮询 Host 任务日志，只读；读取失败保留上一张卡并显示重试行。
-- **输入框上方的任务条**（v0.6.3，`conversation.input.dock`，与服务控制台同一位置）：对话里一旦有任务就自动出现（状态 + 目标 + 覆盖率 + 「打开任务卡」），并在任务首次出现时自动打开右侧栏任务标签页，不需要手动找入口。
-
-## 边界
-
-- 只读账本：不改会话、不写工作区、不联网；唯一的写是本会话的 journal（`0600`）；
-- 不做编排：不拉子 agent、不合并代码、不做 worktree（那是 swarm / tower 的地盘）；
-- 不替代 goal / todo：goal 管「要不要继续跑」，todo 管「下一步做什么」，任务舱只管「交付与证据」；
-- 日志 `~/.dsh/mission-deck/*.jsonl`（`0600`）是**本插件唯一的账本**；会话日志里保留了每次工具调用的原文，但任务卡不会自动从会话日志重建——删掉 journal 即丢历史；
-- 面板走插件自己的 Typert Remote 命名空间 `jiyr0119MissionDeck`，参数名 `sessionId` 由网关按会话授权，不枚举会话；
-- stale 的 HEAD 取当前会话的工作目录（活跃会话）或宿主 cwd（冷会话回退），非 git 目录不做 stale 判定。
-
-## 数据
-
-| 内容 | 位置 |
-|---|---|
-| 任务日志 | `<DSH_HOME>/mission-deck/<会话 id>-<hash>.jsonl`（默认 `~/.dsh/mission-deck/`）；可用配置 `dataDir` 覆盖 |
-| 权限 | 目录 `0700`、文件 `0600` |
-
 ## 跨会话归档与续接（v0.5）
 
-- 任务关闭时写入 `<journal 目录>/cards/<任务id>.md`（Markdown 任务卡）和 `cards/index.json`（最多 100 条，`0600`，原子写）；写失败只记日志，不影响关闭。
-- `/deck cards` 列归档；`/deck resume [id|last]` 在新会话里续接：目标 + 验收标准照搬，`resumedFrom` 记来源，**证据从零开始**（旧回执不跨会话迁移）；`last` 优先同工作目录的卡。
-- 模型侧等价入口：`mission_start({ resumeFrom: 'm-…' | 'last' })`。
+- 任务关闭（任意 outcome）时写入 `<journal 目录>/cards/<任务id>.md`（Markdown 任务卡）并更新 `cards/index.json`（最多 100 条，新→旧，`0600`，原子写）；写失败只记日志，不影响关闭。
+- `/deck cards` 列归档；`/deck resume [id|last]` 在当前会话里续接：目标 + 验收标准照搬，`resumedFrom` 记来源，**证据从零开始**（旧回执不随之迁移）；`last` 优先同工作目录的卡（用当前会话的工作目录）。
+- 模型侧等价入口：`mission_start({ resumeFrom: 'm-…' | 'last' })`；工具 schema 暴露两种入口（`oneOf`：`goal` + `acceptance` 或 `resumeFrom`；`additionalProperties: false`），`resumeFrom` 单独传。
 
 ## 模型不调用怎么办
 
-插件不强制工具调用。它做了两件事把概率压低：约 190 字的常驻系统提示，以及一张摆在会话里的卡——漏记就露出来。模型仍然不调，卡就是空的；空卡本身就是信号，`/deck status` 随时可查。
+插件不强制工具调用。它靠的是一段简短的常驻系统提示；任务条、面板和聊天卡都只在任务已经开出来之后才存在。模型始终不调 `mission_start`，`/deck status` 与面板就一直是空态——不会有任何东西凭空出现。直接说「用任务舱开一个任务」，或让它先调 `mission_start`。
 
 ## 路线图
 
+已发布：
+
 - v0.1：三个工具 + `/deck status` + 聊天内卡片；
-- **v0.2（当前）**：`mission_close` + 多任务历史 + `/deck list/export` + 右侧栏「任务」面板 + 系统提示 nudge；
-- **v0.3**：只读「团队快照」——上下文预算、本会话蜂群、本仓库 Tower 任务；
-- **v0.4**：`mission_plan` 计划提交 + `gate: user` 用户批准（`/deck approve`/`reject`）+ `acceptance: user` 人类接受（`userQuestions` 固定选项）；
-- **v0.5**：跨会话卡片归档（`cards/`）+ `/deck cards` / `/deck resume` + `mission_start({resumeFrom})`；
-- **v0.6（当前）**：复核子 agent（`mission_review` / `mission_verdict`）+ `review: required` 门禁；
-- 之后：UI 规范统一、记忆插件写回。
+- v0.2：`mission_close` + 多任务历史 + `/deck list` + `/deck export` + 右侧栏「任务」面板 + 常驻提示；
+- v0.3：只读「团队快照」——上下文预算、本会话蜂群、本仓库 Tower 任务；
+- v0.4：`mission_plan` + `gate: user` 用户批准（`/deck approve` / `reject`）+ `acceptance: user` 人类接受（`userQuestions` 固定选项）；
+- v0.5：跨会话卡片归档（`cards/`）+ `/deck cards` / `/deck resume` + `mission_start({ resumeFrom })`；
+- v0.6：复核子 agent（`mission_review` / `mission_verdict`）+ `review: required` 门禁。
+
+当前：
+
+- **v0.7（当前）**：可核验证据（自动绑定 HEAD、`unverifiable`、`file` 校验、无 tip 不再算覆盖）、`canClose` 对齐关闭门禁、复核会话安全、`/deck` 走会话工作目录并共享锁、界面降噪（不自动开标签页、任务条仅未关闭时显示、聊天卡紧凑摘要）、`scripts/compat.mjs` 与修复后的兼容矩阵。
+
+下一步：
+
+- v0.8：账本投影；续接时带上计划与验收；关闭时冻结历史覆盖口径；计划处理并入 plan-mode；收窄评审边界，把分支/tip 评审留给 Tower。
 
 ## 和 Tower 的区别
 
-和 `dsh-tower` 的关系：只在「证据 + 完成门禁」上重叠，其余不重复——我们不做 worktree、合并门禁、评审轮次，也不接管会话。任务舱更轻、不依赖 Git，适合任意多步交付；Tower 更适合多 agent 的代码分支交付。完整对比与「还要借鉴什么」见 [docs/COMPARISON.zh.md](./docs/COMPARISON.zh.md)。
+和 `dsh-tower` 的关系：只在「证据 + 完成门禁」上重叠，其余不重复——我们不做 worktree、合并门禁、评审轮次，也不接管会话；`mission_review` 至多为任务卡本身拉起一个只读复核，不是分支评审。任务舱更轻、适合任意多步交付；但让证据可核验的是 Git：非 Git 工作区里实测证据不可验证、`delivered` 不可达（请用 `partial` / `abandoned`）。Tower 更适合多 agent 的代码分支交付。完整对比与「还要借鉴什么」见 [docs/COMPARISON.zh.md](./docs/COMPARISON.zh.md)。
 
 <!-- family:start -->
 ## DSH 插件系列

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { isStale, replayAll, snapshotOf } from '../src/host/mission'
+import { digestOfFields, isStale, replayAll, snapshotOf } from '../src/host/mission'
 import type { JournalEvent } from '../src/host/store'
+import { formatCard, formatMarkdown } from '../src/shared'
 
 function ev(kind: string, at: string, rest: Record<string, unknown>): JournalEvent {
   return { v: 1, at, kind, ...rest } as JournalEvent
@@ -67,10 +68,86 @@ describe('card fields', () => {
     const snapshot = snapshotOf(replayAll(events), 'bbbbbbb', '2026-12-18T00:00:02.000Z')
     expect(snapshot.acceptance[0]?.covered).toBe(false)
     expect(snapshot.acceptance[0]?.expired).toBe(true)
+    expect(snapshot.acceptance[0]?.unverifiable).toBe(false)
     expect(snapshot.acceptance[0]?.selfOnly).toBe(false)
+    expect(snapshot.evidence[0]?.unverifiable).toBe(false)
     expect(snapshot.counts.stale).toBe(1)
+    expect(snapshot.counts.unverifiable).toBe(0)
     expect(snapshot.canClose).toBe(false)
     expect(snapshot.uncovered).toContain(1)
+  })
+
+  it('treats measured evidence without a tip as unverifiable and never covered', () => {
+    const events = [
+      START,
+      ev('mission/evidence', '2026-12-18T00:00:01.000Z', { missionId: 'm-1', evidence: { id: 'e-1', kind: 'test', ref: 'run_1', acceptance: [1] } }),
+    ]
+    const snapshot = snapshotOf(replayAll(events), 'aaaaaaa', '2026-12-18T00:00:02.000Z')
+    expect(snapshot.acceptance[0]).toMatchObject({ covered: false, expired: false, selfOnly: false, unverifiable: true })
+    expect(snapshot.evidence[0]).toMatchObject({ tip: null, stale: false, unverifiable: true })
+    expect(snapshot.counts).toMatchObject({ evidence: 1, measured: 0, self: 0, stale: 0, unverifiable: 1 })
+    expect(snapshot.canClose).toBe(false)
+    expect(snapshot.status).toBe('active')
+  })
+
+  it('treats sha-tipped evidence as unverifiable when HEAD is unknown', () => {
+    const events = [
+      START,
+      ev('mission/evidence', '2026-12-18T00:00:01.000Z', { missionId: 'm-1', evidence: { id: 'e-1', kind: 'test', ref: 'run_1', tip: 'aaaaaaa', acceptance: [1] } }),
+    ]
+    const snapshot = snapshotOf(replayAll(events), null, '2026-12-18T00:00:02.000Z')
+    expect(snapshot.acceptance[0]).toMatchObject({ covered: false, expired: false, selfOnly: false, unverifiable: true })
+    expect(snapshot.evidence[0]).toMatchObject({ tip: 'aaaaaaa', stale: false, unverifiable: true })
+    expect(snapshot.counts.unverifiable).toBe(1)
+    expect(snapshot.canClose).toBe(false)
+  })
+
+  it('treats a non-sha tip as unverifiable instead of covered', () => {
+    const events = [
+      START,
+      ev('mission/evidence', '2026-12-18T00:00:01.000Z', { missionId: 'm-1', evidence: { id: 'e-1', kind: 'test', ref: 'run_1', tip: 'file-hash-abc', acceptance: [1] } }),
+    ]
+    const snapshot = snapshotOf(replayAll(events), 'aaaaaaa', '2026-12-18T00:00:02.000Z')
+    expect(snapshot.acceptance[0]).toMatchObject({ covered: false, expired: false, selfOnly: false, unverifiable: true })
+    expect(snapshot.evidence[0]).toMatchObject({ stale: false, unverifiable: true })
+    expect(snapshot.counts.unverifiable).toBe(1)
+  })
+
+  it('covers a criterion only when the sha tip matches the known HEAD', () => {
+    const events = [
+      START,
+      ev('mission/evidence', '2026-12-18T00:00:01.000Z', { missionId: 'm-1', evidence: { id: 'e-1', kind: 'test', ref: 'run_1', tip: 'abc1234', acceptance: [1, 2] } }),
+    ]
+    const snapshot = snapshotOf(replayAll(events), 'abc1234ffffffffffffffffffffffffffffffff', '2026-12-18T00:00:02.000Z')
+    expect(snapshot.acceptance.every((item) => item.covered)).toBe(true)
+    expect(snapshot.acceptance[0]).toMatchObject({ covered: true, expired: false, selfOnly: false, unverifiable: false })
+    expect(snapshot.counts).toMatchObject({ measured: 1, stale: 0, unverifiable: 0 })
+    expect(snapshot.canClose).toBe(true)
+  })
+
+  it('keeps a note as a self-report and never unverifiable', () => {
+    const events = [
+      START,
+      ev('mission/evidence', '2026-12-18T00:00:01.000Z', { missionId: 'm-1', evidence: { id: 'e-1', kind: 'note', ref: 'claim', note: 'done', acceptance: [1] } }),
+    ]
+    const snapshot = snapshotOf(replayAll(events), 'aaaaaaa', '2026-12-18T00:00:02.000Z')
+    expect(snapshot.evidence[0]).toMatchObject({ tip: null, self: true, stale: false, unverifiable: false })
+    expect(snapshot.acceptance[0]).toMatchObject({ covered: false, selfOnly: true, expired: false, unverifiable: false })
+    expect(snapshot.counts).toMatchObject({ self: 1, measured: 0, unverifiable: 0 })
+  })
+
+  it('flags both expired and unverifiable when stale and fingerprintless evidence claim one criterion', () => {
+    const events = [
+      START,
+      ev('mission/evidence', '2026-12-18T00:00:01.000Z', { missionId: 'm-1', evidence: { id: 'e-1', kind: 'test', ref: 'run_stale', tip: 'aaaaaaa', acceptance: [1] } }),
+      ev('mission/evidence', '2026-12-18T00:00:02.000Z', { missionId: 'm-1', evidence: { id: 'e-2', kind: 'file', ref: 'src/index.ts', acceptance: [1] } }),
+    ]
+    const snapshot = snapshotOf(replayAll(events), 'bbbbbbb', '2026-12-18T00:00:03.000Z')
+    expect(snapshot.evidence[0]).toMatchObject({ stale: true, unverifiable: false })
+    expect(snapshot.evidence[1]).toMatchObject({ stale: false, unverifiable: true })
+    expect(snapshot.acceptance[0]).toMatchObject({ covered: false, expired: true, selfOnly: false, unverifiable: true })
+    // The four buckets are disjoint: fresh measured, self-report, stale, unverifiable.
+    expect(snapshot.counts).toMatchObject({ evidence: 2, measured: 0, stale: 1, unverifiable: 1 })
   })
 
   it('picks the open mission over a closed one and lists earlier closed missions', () => {
@@ -106,5 +183,225 @@ describe('plan replay', () => {
     const snapshot = snapshotOf(replayAll(events), null, '2026-12-18T00:00:02.000Z')
     expect(snapshot.acceptedBy).toBe('user')
     expect(snapshot.closed).toBe(true)
+  })
+})
+
+describe('text card and markdown for uncovered reasons', () => {
+  const now = '2026-12-18T00:00:03.000Z'
+
+  it('shows covered evidence as ✓ and 实测', () => {
+    const events = [
+      START,
+      ev('mission/evidence', '2026-12-18T00:00:01.000Z', { missionId: 'm-1', evidence: { id: 'e-1', kind: 'test', ref: 'run_1', tip: 'aaaaaaa', acceptance: [1] } }),
+    ]
+    const snapshot = snapshotOf(replayAll(events), 'aaaaaaa', now)
+    const card = formatCard(snapshot)
+    expect(card).toContain('✓ a  [run_1]')
+    expect(card).toContain('实测 1')
+    expect(card).not.toContain('不可验证 1')
+    const md = formatMarkdown(snapshot)
+    expect(md).toContain('| a | ✅ | run_1 |')
+    expect(md).toContain('| 实测 |')
+  })
+
+  it('shows stale measured evidence as expired', () => {
+    const events = [
+      START,
+      ev('mission/evidence', '2026-12-18T00:00:01.000Z', { missionId: 'm-1', evidence: { id: 'e-1', kind: 'test', ref: 'run_1', tip: 'aaaaaaa', acceptance: [1] } }),
+    ]
+    const snapshot = snapshotOf(replayAll(events), 'bbbbbbb', now)
+    const card = formatCard(snapshot)
+    expect(card).toContain('! a  [证据已过期（stale）]')
+    expect(card).toContain('[stale]')
+    expect(card).toContain('stale 1')
+    expect(card).not.toContain('不可验证 1')
+    const md = formatMarkdown(snapshot)
+    expect(md).toContain('| a | 🟠 已过期 |')
+    expect(md).toContain('| stale |')
+  })
+
+  it('shows a self-report as 自述', () => {
+    const events = [
+      START,
+      ev('mission/evidence', '2026-12-18T00:00:01.000Z', { missionId: 'm-1', evidence: { id: 'e-1', kind: 'note', ref: 'claim', note: 'done', acceptance: [1] } }),
+    ]
+    const snapshot = snapshotOf(replayAll(events), 'aaaaaaa', now)
+    const card = formatCard(snapshot)
+    expect(card).toContain('~ a  [自述，无实测]')
+    expect(card).toContain('[自述]')
+    const md = formatMarkdown(snapshot)
+    expect(md).toContain('| a | 🟡 自述 |')
+    expect(md).toContain('| 自述 |')
+  })
+
+  it('shows measured evidence with no fingerprint as unverifiable in the card and export', () => {
+    const events = [
+      START,
+      ev('mission/evidence', '2026-12-18T00:00:01.000Z', { missionId: 'm-1', evidence: { id: 'e-1', kind: 'file', ref: 'src/index.ts', acceptance: [1] } }),
+    ]
+    const snapshot = snapshotOf(replayAll(events), 'aaaaaaa', now)
+    const card = formatCard(snapshot)
+    expect(card).toContain('? a  [未绑定指纹（不可验证）]')
+    expect(card).not.toContain('✓')
+    expect(card).toContain('[不可验证]')
+    expect(card).toContain('不可验证 1')
+    const md = formatMarkdown(snapshot)
+    expect(md).toContain('| a | ❓ 不可验证 |')
+    expect(md).toContain('| 不可验证 |')
+  })
+
+  it('prefers expired over unverifiable when both apply to one criterion', () => {
+    const events = [
+      START,
+      ev('mission/evidence', '2026-12-18T00:00:01.000Z', { missionId: 'm-1', evidence: { id: 'e-1', kind: 'test', ref: 'run_stale', tip: 'aaaaaaa', acceptance: [1] } }),
+      ev('mission/evidence', '2026-12-18T00:00:02.000Z', { missionId: 'm-1', evidence: { id: 'e-2', kind: 'file', ref: 'src/index.ts', acceptance: [1] } }),
+    ]
+    const snapshot = snapshotOf(replayAll(events), 'bbbbbbb', now)
+    const card = formatCard(snapshot)
+    expect(card).toContain('! a  [证据已过期（stale）]')
+    expect(card).not.toContain('? a')
+    const md = formatMarkdown(snapshot)
+    expect(md).toContain('| a | 🟠 已过期 |')
+    expect(md).not.toContain('| a | ❓ 不可验证 |')
+  })
+})
+
+describe('close policy and canClose', () => {
+  const at = '2026-12-18T00:00:02.000Z'
+  const head = 'aaaaaaa'
+  const covered = [
+    START,
+    ev('mission/evidence', '2026-12-18T00:00:01.000Z', {
+      missionId: 'm-1',
+      evidence: { id: 'e-1', kind: 'test', ref: 'run_1', tip: head, acceptance: [1, 2] },
+    }),
+  ]
+
+  function digestOf(events: readonly JournalEvent[]): string {
+    const snapshot = snapshotOf(replayAll(events), head, at)
+    return digestOfFields(snapshot.acceptance, snapshot.evidence)
+  }
+
+  it('defaults to the off policy and reports closeable once covered', () => {
+    expect(snapshotOf(replayAll(covered), head, at).canClose).toBe(true)
+    expect(snapshotOf(replayAll(covered), head, at, { gate: 'off', acceptance: 'auto', review: 'off' }).canClose).toBe(true)
+  })
+
+  it('requires an approved plan when gate is user', () => {
+    const policy = { gate: 'user', acceptance: 'auto', review: 'off' } as const
+    const pending = [
+      ...covered,
+      ev('mission/plan', '2026-12-18T00:00:01.500Z', { missionId: 'm-1', planId: 1, steps: [{ id: 's1', text: 'do it' }], basis: 'g', recorded: false }),
+    ]
+    expect(snapshotOf(replayAll(covered), head, at, policy).canClose).toBe(false)
+    expect(snapshotOf(replayAll(pending), head, at, policy).canClose).toBe(false)
+    // The plan status never blocks the default policy.
+    expect(snapshotOf(replayAll(pending), head, at).canClose).toBe(true)
+    const approved = [...pending, ev('mission/plan-approved', '2026-12-18T00:00:01.750Z', { missionId: 'm-1', planId: 1 })]
+    expect(snapshotOf(replayAll(approved), head, at, policy).canClose).toBe(true)
+  })
+
+  it('requires a fresh pass verdict when review is required', () => {
+    const policy = { gate: 'off', acceptance: 'auto', review: 'required' } as const
+    const digest = digestOf(covered)
+    const requested = [...covered, ev('mission/review-requested', '2026-12-18T00:00:01.500Z', { missionId: 'm-1', reviewerSessionId: 'rev-1', digest })]
+    const objected = [...requested, ev('mission/verdict', '2026-12-18T00:00:01.600Z', { missionId: 'm-1', reviewerSessionId: 'rev-1', verdict: 'object', basis: 'g', reason: 'r', fix: 'f', digest })]
+    const passed = [...requested, ev('mission/verdict', '2026-12-18T00:00:01.600Z', { missionId: 'm-1', reviewerSessionId: 'rev-1', verdict: 'pass', basis: 'g', digest })]
+    expect(snapshotOf(replayAll(covered), head, at, policy).canClose).toBe(false)
+    expect(snapshotOf(replayAll(requested), head, at, policy).canClose).toBe(false)
+    expect(snapshotOf(replayAll(objected), head, at, policy).canClose).toBe(false)
+    expect(snapshotOf(replayAll(passed), head, at, policy).canClose).toBe(true)
+    // A fresh pass never matters when the review gate is off.
+    expect(snapshotOf(replayAll(objected), head, at).canClose).toBe(true)
+
+    // New evidence after the pass changes the digest: the old verdict is no longer fresh.
+    const changed = [
+      ...passed,
+      ev('mission/evidence', '2026-12-18T00:00:01.700Z', {
+        missionId: 'm-1',
+        evidence: { id: 'e-2', kind: 'test', ref: 'run_2', tip: head, acceptance: [1] },
+      }),
+    ]
+    const snapshot = snapshotOf(replayAll(changed), head, at, policy)
+    expect(snapshot.acceptance.every((item) => item.covered)).toBe(true)
+    expect(snapshot.review).toMatchObject({ status: 'passed', fresh: false })
+    expect(snapshot.canClose).toBe(false)
+  })
+
+  it('never reports closeable when acceptance is user', () => {
+    expect(snapshotOf(replayAll(covered), head, at, { gate: 'off', acceptance: 'user', review: 'off' }).canClose).toBe(false)
+  })
+
+  it('is false once closed or when a criterion is uncovered', () => {
+    const closed = [...covered, ev('mission/closed', '2026-12-18T00:00:01.500Z', { missionId: 'm-1', outcome: 'delivered', acceptedBy: 'auto' })]
+    expect(snapshotOf(replayAll(closed), head, at).canClose).toBe(false)
+    expect(snapshotOf(replayAll([START]), head, at).canClose).toBe(false)
+  })
+})
+
+describe('verdict replay binding', () => {
+  const at = '2026-12-18T00:00:02.000Z'
+  const head = 'aaaaaaa'
+  const base = [
+    START,
+    ev('mission/evidence', '2026-12-18T00:00:01.000Z', {
+      missionId: 'm-1',
+      evidence: { id: 'e-1', kind: 'test', ref: 'run_1', tip: head, acceptance: [1, 2] },
+    }),
+  ]
+
+  function digestOf(events: readonly JournalEvent[]): string {
+    const snapshot = snapshotOf(replayAll(events), head, at)
+    return digestOfFields(snapshot.acceptance, snapshot.evidence)
+  }
+
+  it('accepts a verdict only from the reviewer and digest named by the active request', () => {
+    const digest = digestOf(base)
+    const requested = [...base, ev('mission/review-requested', '2026-12-18T00:00:01.500Z', { missionId: 'm-1', reviewerSessionId: 'rev-2', digest })]
+
+    const wrongReviewer = [...requested, ev('mission/verdict', '2026-12-18T00:00:01.600Z', { missionId: 'm-1', reviewerSessionId: 'rev-1', verdict: 'pass', basis: 'g', digest })]
+    expect(replayAll(wrongReviewer)[0]?.verdict).toBeNull()
+
+    const wrongDigest = [...requested, ev('mission/verdict', '2026-12-18T00:00:01.600Z', { missionId: 'm-1', reviewerSessionId: 'rev-2', verdict: 'pass', basis: 'g', digest: '0000000000000000' })]
+    expect(replayAll(wrongDigest)[0]?.verdict).toBeNull()
+
+    const good = [...requested, ev('mission/verdict', '2026-12-18T00:00:01.600Z', { missionId: 'm-1', reviewerSessionId: 'rev-2', verdict: 'pass', basis: 'g', digest })]
+    const state = replayAll(good)[0]
+    expect(state?.verdict).toMatchObject({ status: 'pass', digest, reviewerSessionId: 'rev-2' })
+    expect(snapshotOf(replayAll(good), head, at).review).toMatchObject({ status: 'passed', fresh: true, reviewer: 'rev-2' })
+  })
+
+  it('ignores a verdict when no review request exists', () => {
+    const digest = digestOf(base)
+    const events = [...base, ev('mission/verdict', '2026-12-18T00:00:01.600Z', { missionId: 'm-1', reviewerSessionId: 'rev-1', verdict: 'pass', basis: 'g', digest })]
+    expect(replayAll(events)[0]?.verdict).toBeNull()
+  })
+
+  it('keeps a superseded reviewer from overwriting the newer round', () => {
+    const digest = digestOf(base)
+    const events = [
+      ...base,
+      ev('mission/review-requested', '2026-12-18T00:00:01.100Z', { missionId: 'm-1', reviewerSessionId: 'rev-1', digest }),
+      ev('mission/review-requested', '2026-12-18T00:00:01.200Z', { missionId: 'm-1', reviewerSessionId: 'rev-2', digest }),
+      ev('mission/verdict', '2026-12-18T00:00:01.300Z', { missionId: 'm-1', reviewerSessionId: 'rev-1', verdict: 'object', basis: 'g', reason: 'old', fix: 'old', digest }),
+      ev('mission/verdict', '2026-12-18T00:00:01.400Z', { missionId: 'm-1', reviewerSessionId: 'rev-2', verdict: 'pass', basis: 'g', digest }),
+    ]
+    expect(replayAll(events)[0]?.verdict).toMatchObject({ status: 'pass', reviewerSessionId: 'rev-2' })
+  })
+
+  it('ignores a late pass from the superseded reviewer after the new reviewer objected', () => {
+    const digest = digestOf(base)
+    const events = [
+      ...base,
+      ev('mission/review-requested', '2026-12-18T00:00:01.100Z', { missionId: 'm-1', reviewerSessionId: 'rev-1', digest }),
+      ev('mission/review-requested', '2026-12-18T00:00:01.200Z', { missionId: 'm-1', reviewerSessionId: 'rev-2', digest }),
+      ev('mission/verdict', '2026-12-18T00:00:01.300Z', { missionId: 'm-1', reviewerSessionId: 'rev-2', verdict: 'object', basis: 'g', reason: 'r', fix: 'f', digest }),
+      ev('mission/verdict', '2026-12-18T00:00:01.400Z', { missionId: 'm-1', reviewerSessionId: 'rev-1', verdict: 'pass', basis: 'g', digest }),
+    ]
+    const state = replayAll(events)[0]
+    expect(state?.verdict).toMatchObject({ status: 'object', reviewerSessionId: 'rev-2' })
+    const snapshot = snapshotOf(replayAll(events), head, at, { gate: 'off', acceptance: 'auto', review: 'required' })
+    expect(snapshot.review).toMatchObject({ status: 'objected', fresh: true, reviewer: 'rev-2' })
+    expect(snapshot.canClose).toBe(false)
   })
 })

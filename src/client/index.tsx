@@ -50,6 +50,16 @@ const NS = 'dsh-mission-deck'
 const CARD_PRIORITY = -1
 
 /**
+ * Tools that keep the full card in chat.
+ *
+ * `mission_status` is the user's explicit "show me the card" request and `mission_close`
+ * is the final verdict, so both render the complete acceptance/evidence view. The other
+ * card tools (`mission_start`, `mission_evidence`, `mission_plan`, `mission_review`) are
+ * high-frequency bookkeeping and render the compact one-line summary instead (v0.7).
+ */
+const FULL_CARD_TOOLS: ReadonlySet<string> = new Set(['mission_status', 'mission_close'])
+
+/**
  * Priority for this plugin's own sidebar cells: the key is its package name, so there
  * is nothing to shadow; 0 is a self-owned cell.
  */
@@ -141,9 +151,10 @@ export function apply(ctx: CtxLike): void {
   // ---------- chat tool cards ----------
   for (const tool of CARD_TOOL_NAMES) {
     try {
+      const compact = !FULL_CARD_TOOLS.has(tool)
       const component = (props: ToolviewProps) => (
         <SafeBoundary fallback={null}>
-          <MissionCard {...props} t={props.t ?? translate} />
+          <MissionCard {...props} t={props.t ?? translate} compact={compact} />
         </SafeBoundary>
       )
       registerSlot(

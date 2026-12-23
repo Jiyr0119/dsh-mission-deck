@@ -6,6 +6,11 @@
  * styles on purpose — the browser bundle must not import platform primitives, and the
  * card must look the same on both themes.
  *
+ * v0.7 noise reduction: the high-frequency tools (`mission_start`, `mission_evidence`,
+ * `mission_plan`, `mission_review`) render a compact one-line summary (`compact`), while
+ * the two deliberate checkpoints (`mission_status`, `mission_close`) keep the full card.
+ * The full card also surfaces `unverifiable` coverage and evidence.
+ *
  * @module @jiyr0119/dsh-mission-deck/client/card
  */
 import type { JSX, ReactNode } from 'react'
@@ -25,6 +30,11 @@ export interface ToolviewProps {
   }
   /** Typed translate seat, supplied because the entry registers `locale`. */
   readonly t?: (key: string) => string
+  /**
+   * Render the one-line summary instead of the full card. Set by the toolview
+   * registration per wire tool name; defaults to the full card.
+   */
+  readonly compact?: boolean
 }
 
 const COLORS = {
@@ -67,9 +77,20 @@ function Chip({ children, tone = 'neutral' }: { children: ReactNode, tone?: 'neu
 
 /** One acceptance row. */
 function AcceptanceRow({ item, t }: { item: MissionSnapshot['acceptance'][number], t: (key: string) => string }): JSX.Element {
-  const mark = item.covered ? '✓' : item.expired ? '!' : item.selfOnly ? '~' : '○'
-  const color = item.covered ? COLORS.green : item.expired || item.selfOnly ? COLORS.amber : COLORS.faint
-  const tail = item.covered ? item.evidence.join(', ') : item.expired ? t('card.expired') : item.selfOnly ? t('card.self') : t('card.noEvidence')
+  // `=== true` keeps a legacy snapshot (field undefined) rendering as a plain "no evidence".
+  const unverifiable = item.unverifiable === true
+  // Reason priority matches `formatCard`: covered > expired > selfOnly > unverifiable > no evidence.
+  const mark = item.covered ? '✓' : item.expired ? '!' : item.selfOnly ? '~' : unverifiable ? '?' : '○'
+  const color = item.covered ? COLORS.green : item.expired || item.selfOnly || unverifiable ? COLORS.amber : COLORS.faint
+  const tail = item.covered
+    ? item.evidence.join(', ')
+    : item.expired
+      ? t('card.expired')
+      : item.selfOnly
+        ? t('card.self')
+        : unverifiable
+          ? t('card.unverifiable')
+          : t('card.noEvidence')
   return (
     <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '3px 0', fontSize: 12.5 }}>
       <span style={{ color, width: 12, flex: 'none', textAlign: 'center' }}>{mark}</span>
@@ -81,8 +102,20 @@ function AcceptanceRow({ item, t }: { item: MissionSnapshot['acceptance'][number
 
 /** One evidence row. */
 function EvidenceRow({ record, t }: { record: MissionSnapshot['evidence'][number], t: (key: string) => string }): JSX.Element {
-  const tone = record.stale ? COLORS.amber : record.self ? COLORS.amber : COLORS.muted
-  const meta = record.stale ? t('card.stale') : record.self ? t('card.self') : record.tip !== null ? record.tip : ''
+  // `=== true` keeps a legacy snapshot (field undefined) behaving like a plain record.
+  const unverifiable = record.unverifiable === true
+  const tone = unverifiable || record.stale || record.self ? COLORS.amber : COLORS.muted
+  // Priority: stale > unverifiable > self-report > measured (tip).
+  const meta = record.stale
+    ? t('card.stale')
+    : unverifiable
+      ? t('card.unverifiable')
+      : record.self
+        ? t('card.self')
+        : record.tip !== null && record.tip !== undefined
+          ? record.tip
+          : ''
+  const flagged = unverifiable || record.stale
   return (
     <div style={{
       display: 'flex',
@@ -91,8 +124,8 @@ function EvidenceRow({ record, t }: { record: MissionSnapshot['evidence'][number
       padding: '3px 6px',
       borderRadius: 6,
       fontSize: 11.5,
-      background: record.stale ? 'color-mix(in srgb, var(--dsw-alias-state-warning-primary, #e6b450) 8%, transparent)' : 'transparent',
-      boxShadow: record.stale ? `inset 2px 0 0 ${COLORS.amber}` : 'none',
+      background: flagged ? 'color-mix(in srgb, var(--dsw-alias-state-warning-primary, #e6b450) 8%, transparent)' : 'transparent',
+      boxShadow: flagged ? `inset 2px 0 0 ${COLORS.amber}` : 'none',
     }}>
       <span style={{ fontFamily: MONO, fontSize: 10, color: tone, minWidth: 46 }}>{record.kind}</span>
       <span style={{ fontFamily: MONO, color: COLORS.muted, flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{record.ref}</span>
@@ -101,9 +134,72 @@ function EvidenceRow({ record, t }: { record: MissionSnapshot['evidence'][number
   )
 }
 
+/** Resolve the status label key and chip tone shared by the full and compact cards. */
+function statusOf(snapshot: MissionSnapshot): { key: string, tone: 'green' | 'amber' | 'red' | 'neutral' } {
+  if (snapshot.closed) {
+    return snapshot.outcome === 'delivered'
+      ? { key: 'status.delivered', tone: 'green' }
+      : snapshot.outcome === 'partial'
+        ? { key: 'status.partial', tone: 'amber' }
+        : { key: 'status.abandoned', tone: 'red' }
+  }
+  return snapshot.status === 'delivered'
+    ? { key: 'status.ready', tone: 'green' }
+    : { key: 'status.active', tone: 'neutral' }
+}
+
+/**
+ * Render the compact one-line summary used by the high-frequency mission tools.
+ *
+ * It keeps the status chip, a truncated goal, the coverage count, the evidence count and
+ * an amber unverifiable count when there is one. Acceptance text and evidence refs stay
+ * out of the chat row; the full card (or the `mission_status` / sidebar panel) shows them.
+ * @param props - snapshot and translate seat.
+ * @returns one line of summary markup.
+ */
+export function MissionCompactView({ snapshot, t }: { snapshot: MissionSnapshot, t: (key: string) => string }): JSX.Element {
+  const covered = snapshot.acceptance.filter((item) => item.covered).length
+  const { key: statusKey, tone: statusTone } = statusOf(snapshot)
+  const evidenceCount = snapshot.counts.evidence
+  const unverifiableCount = snapshot.counts.unverifiable ?? 0
+  return (
+    <div
+      data-dsh-mission-compact
+      style={{
+        display: 'flex',
+        alignItems: 'center',
+        gap: 8,
+        border: `1px solid ${COLORS.line}`,
+        borderRadius: 8,
+        background: COLORS.panel,
+        padding: '6px 10px',
+        fontSize: 12,
+        maxWidth: 640,
+        minWidth: 0,
+      }}
+    >
+      <Chip tone={statusTone}>{t(statusKey)}</Chip>
+      <span title={snapshot.goal} style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: COLORS.text }}>
+        {snapshot.goal}
+      </span>
+      <span style={{ fontFamily: MONO, fontSize: 10.5, color: COLORS.faint, flex: 'none', whiteSpace: 'nowrap' }}>
+        {t('card.acceptance')} {covered}/{snapshot.acceptance.length}
+      </span>
+      <span style={{ fontFamily: MONO, fontSize: 10.5, color: COLORS.faint, flex: 'none', whiteSpace: 'nowrap' }}>
+        {t('card.evidence')} {evidenceCount}
+      </span>
+      {unverifiableCount > 0 && (
+        <span style={{ fontFamily: MONO, fontSize: 10.5, color: COLORS.amber, flex: 'none', whiteSpace: 'nowrap' }}>
+          {t('card.unverifiable')} {unverifiableCount}
+        </span>
+      )}
+    </div>
+  )
+}
+
 /**
  * Render one mission card.
- * @param props - tool row phase, result block and translate seat.
+ * @param props - tool row phase, result block, translate seat and compact flag.
  * @returns the card, or a plain text fallback for a result this card cannot read.
  */
 export function MissionCard(props: ToolviewProps): JSX.Element {
@@ -121,6 +217,7 @@ export function MissionCard(props: ToolviewProps): JSX.Element {
   if (snapshot.empty === true) {
     return <div style={{ fontSize: 12, color: COLORS.muted, padding: '4px 2px' }}>{t('card.empty')}</div>
   }
+  if (props.compact === true) return <MissionCompactView snapshot={snapshot} t={t} />
   return <MissionCardView snapshot={snapshot} t={t} />
 }
 
@@ -139,12 +236,9 @@ export interface MissionCardViewProps {
  */
 export function MissionCardView({ snapshot, t }: MissionCardViewProps): JSX.Element {
   const covered = snapshot.acceptance.filter((item) => item.covered).length
-  const statusKey = snapshot.closed
-    ? snapshot.outcome === 'delivered' ? 'status.delivered' : snapshot.outcome === 'partial' ? 'status.partial' : 'status.abandoned'
-    : snapshot.status === 'delivered' ? 'status.ready' : 'status.active'
-  const statusTone = snapshot.closed
-    ? snapshot.outcome === 'delivered' ? 'green' : snapshot.outcome === 'partial' ? 'amber' : 'red'
-    : snapshot.status === 'delivered' ? 'green' : 'neutral'
+  const { key: statusKey, tone: statusTone } = statusOf(snapshot)
+  // `?? 0` keeps a legacy snapshot without the new count rendering as zero.
+  const unverifiableCount = snapshot.counts.unverifiable ?? 0
 
   return (
     <div style={{
@@ -219,7 +313,7 @@ export function MissionCardView({ snapshot, t }: MissionCardViewProps): JSX.Elem
           <div style={{ fontSize: 10.5, letterSpacing: '.06em', color: COLORS.faint, marginBottom: 3 }}>
             {t('card.evidence')} {snapshot.counts.evidence}
             <span style={{ marginLeft: 8 }}>
-              {t('card.measured')} {snapshot.counts.measured} · {t('card.self')} {snapshot.counts.self} · {t('card.stale')} {snapshot.counts.stale}
+              {t('card.measured')} {snapshot.counts.measured} · {t('card.self')} {snapshot.counts.self} · {t('card.stale')} {snapshot.counts.stale} · {t('card.unverifiable')} {unverifiableCount}
             </span>
           </div>
           {snapshot.evidence.slice(-6).map((record) => <EvidenceRow key={record.id} record={record} t={t} />)}

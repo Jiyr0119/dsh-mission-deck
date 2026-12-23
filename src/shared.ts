@@ -67,6 +67,8 @@ export interface AcceptanceView {
   readonly selfOnly: boolean
   /** True when measured evidence exists but every piece of it is stale. */
   readonly expired: boolean
+  /** True when measured evidence exists but lacks a verifiable fingerprint (or HEAD is unknown). */
+  readonly unverifiable: boolean
 }
 
 /** One evidence record as it appears on the card. */
@@ -85,6 +87,8 @@ export interface EvidenceView {
   readonly self: boolean
   /** True when `tip` no longer matches the current HEAD. */
   readonly stale: boolean
+  /** True for measured kinds with no verifiable commit tip (or unknown HEAD); never covers. */
+  readonly unverifiable: boolean
   /** ISO-8601 time the record was written. */
   readonly at: string
 }
@@ -173,7 +177,11 @@ export interface MissionSnapshot {
   readonly evidence: readonly EvidenceView[]
   /** Closed missions before this one, oldest first. */
   readonly history: readonly MissionSummary[]
-  /** True when `mission_close(delivered)` would be accepted right now. */
+  /**
+   * True when `mission_close(delivered)` would succeed without further human action:
+   * coverage is complete and every configured gate is satisfied. With `acceptance:
+   * user` this is always false because the user still has to confirm at close time.
+   */
   readonly canClose: boolean
   /** Acceptance ids still lacking fresh measured evidence. */
   readonly uncovered: readonly number[]
@@ -191,8 +199,22 @@ export interface MissionSnapshot {
     readonly measured: number
     readonly self: number
     readonly stale: number
+    readonly unverifiable: number
   }
 }
+
+/** Close gates in effect when a snapshot is rendered. */
+export interface ClosePolicy {
+  /** `user` requires an approved plan (gate: user). */
+  readonly gate: 'off' | 'user'
+  /** `user` asks the user to accept a delivered close (acceptance: user). */
+  readonly acceptance: 'auto' | 'user'
+  /** `required` requires a fresh pass verdict for delivered (review: required). */
+  readonly review: 'off' | 'required'
+}
+
+/** Default policy: no plan gate, automatic acceptance, no reviewer requirement. */
+export const DEFAULT_CLOSE_POLICY: ClosePolicy = { gate: 'off', acceptance: 'auto', review: 'off' }
 
 /**
  * Allocate a mission id.
@@ -225,7 +247,7 @@ export function emptySnapshot(): MissionSnapshot {
     acceptedBy: null,
     resumedFrom: null,
     review: null,
-    counts: { evidence: 0, measured: 0, self: 0, stale: 0 },
+    counts: { evidence: 0, measured: 0, self: 0, stale: 0, unverifiable: 0 },
   }
 }
 
@@ -246,7 +268,7 @@ export function parseSnapshot(text: string): MissionSnapshot | null {
     const record = value as Partial<MissionSnapshot>
     if (record.v !== SCHEMA_VERSION) return null
     if (!Array.isArray(record.acceptance) || !Array.isArray(record.evidence)) return null
-    const counts = record.counts ?? { evidence: 0, measured: 0, self: 0, stale: 0 }
+    const counts = record.counts ?? { evidence: 0, measured: 0, self: 0, stale: 0, unverifiable: 0 }
     const acceptance = (record.acceptance as readonly Partial<AcceptanceView>[]).map((item) => ({
       id: typeof item?.id === 'number' ? item.id : 0,
       text: typeof item?.text === 'string' ? item.text : '',
@@ -254,6 +276,7 @@ export function parseSnapshot(text: string): MissionSnapshot | null {
       evidence: Array.isArray(item?.evidence) ? item.evidence : [],
       selfOnly: item?.selfOnly === true,
       expired: item?.expired === true,
+      unverifiable: item?.unverifiable === true,
     }))
     return {
       closed: false,
@@ -266,13 +289,14 @@ export function parseSnapshot(text: string): MissionSnapshot | null {
       plan: record.plan ?? null,
       acceptedBy: record.acceptedBy === 'user' || record.acceptedBy === 'auto' ? record.acceptedBy : null,
       resumedFrom: typeof record.resumedFrom === 'string' ? record.resumedFrom : null,
-      review: record.review ?? null,
-      counts: {
-        evidence: typeof counts.evidence === 'number' ? counts.evidence : 0,
-        measured: typeof counts.measured === 'number' ? counts.measured : 0,
-        self: typeof counts.self === 'number' ? counts.self : 0,
-        stale: typeof counts.stale === 'number' ? counts.stale : 0,
-      },
+    review: record.review ?? null,
+    counts: {
+      evidence: typeof counts.evidence === 'number' ? counts.evidence : 0,
+      measured: typeof counts.measured === 'number' ? counts.measured : 0,
+      self: typeof counts.self === 'number' ? counts.self : 0,
+      stale: typeof counts.stale === 'number' ? counts.stale : 0,
+      unverifiable: typeof counts.unverifiable === 'number' ? counts.unverifiable : 0,
+    },
       acceptance,
       evidence: (record.evidence as readonly Partial<EvidenceView>[]).map((item) => ({
         id: typeof item?.id === 'string' ? item.id : '',
@@ -282,6 +306,7 @@ export function parseSnapshot(text: string): MissionSnapshot | null {
         note: typeof item?.note === 'string' ? item.note : null,
         self: item?.self === true,
         stale: item?.stale === true,
+        unverifiable: item?.unverifiable === true,
         at: typeof item?.at === 'string' ? item.at : '',
       })),
     } as MissionSnapshot
@@ -321,21 +346,27 @@ export function formatCard(snapshot: MissionSnapshot): string {
   lines.push('')
   lines.push(`验收  ${snapshot.acceptance.filter((item) => item.covered).length}/${snapshot.acceptance.length}`)
   for (const item of snapshot.acceptance) {
-    const mark = item.covered ? '✓' : item.expired ? '!' : item.selfOnly ? '~' : '○'
+    const mark = item.covered ? '✓' : item.expired ? '!' : item.selfOnly ? '~' : item.unverifiable ? '?' : '○'
     const tail = item.covered
       ? item.evidence.join(', ')
       : item.expired
         ? '证据已过期（stale）'
         : item.selfOnly
           ? '自述，无实测'
-          : '无证据'
+          : item.unverifiable
+            ? '未绑定指纹（不可验证）'
+            : '无证据'
     lines.push(`  ${mark} ${item.text}  [${tail}]`)
   }
   if (snapshot.evidence.length > 0) {
     lines.push('')
-    lines.push(`证据  ${snapshot.counts.evidence}（实测 ${snapshot.counts.measured} / 自述 ${snapshot.counts.self} / stale ${snapshot.counts.stale}）`)
+    lines.push(`证据  ${snapshot.counts.evidence}（实测 ${snapshot.counts.measured} / 自述 ${snapshot.counts.self} / stale ${snapshot.counts.stale} / 不可验证 ${snapshot.counts.unverifiable}）`)
     for (const record of snapshot.evidence) {
-      const flag = record.stale ? ' [stale]' : record.self ? ' [自述]' : ''
+      // A measured record with no fingerprint cannot be bound to HEAD; legacy
+      // snapshots that predate `unverifiable` are still flagged by an empty tip.
+      // Priority: stale > unverifiable > self-report > measured.
+      const unverifiable = record.unverifiable || (!record.self && record.tip === null)
+      const flag = record.stale ? ' [stale]' : unverifiable ? ' [不可验证]' : record.self ? ' [自述]' : ''
       const tip = record.tip === null ? '' : ` @${record.tip}`
       lines.push(`  ${record.kind}  ${record.ref}${tip}${flag}`)
     }
@@ -374,7 +405,7 @@ export function formatMarkdown(snapshot: MissionSnapshot): string {
   out.push('| 验收 | 覆盖 | 证据 |')
   out.push('| --- | --- | --- |')
   for (const item of snapshot.acceptance) {
-    const mark = item.covered ? '✅' : item.expired ? '🟠 已过期' : item.selfOnly ? '🟡 自述' : '⬜'
+    const mark = item.covered ? '✅' : item.expired ? '🟠 已过期' : item.selfOnly ? '🟡 自述' : item.unverifiable ? '❓ 不可验证' : '⬜'
     out.push(`| ${item.text.replace(/\|/gu, '\\|')} | ${mark} | ${item.evidence.join(', ').replace(/\|/gu, '\\|')} |`)
   }
   if (snapshot.evidence.length > 0) {
@@ -384,7 +415,8 @@ export function formatMarkdown(snapshot: MissionSnapshot): string {
     out.push('| 类型 | 引用 | 指纹 | 状态 |')
     out.push('| --- | --- | --- | --- |')
     for (const record of snapshot.evidence) {
-      const state = record.stale ? 'stale' : record.self ? '自述' : '实测'
+      const unverifiable = record.unverifiable || (!record.self && record.tip === null)
+      const state = record.stale ? 'stale' : unverifiable ? '不可验证' : record.self ? '自述' : '实测'
       out.push(`| ${record.kind} | ${record.ref.replace(/\|/gu, '\\|')} | ${record.tip ?? ''} | ${state} |`)
     }
   }

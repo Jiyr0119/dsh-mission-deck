@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -6,6 +6,7 @@ import { MissionStore } from '../src/host/store'
 import { createTools, type AcceptanceQuestion, type MissionTool, type MissionToolsOptions } from '../src/host/tools'
 import { parseSnapshot, type MissionSnapshot } from '../src/shared'
 import { readCards } from '../src/host/archive'
+import { readReviewRequest, writeReviewRequest } from '../src/host/review'
 
 const dirs: string[] = []
 let store: MissionStore
@@ -73,6 +74,43 @@ describe('mission_start', () => {
     const many = Array.from({ length: 13 }, (_, index) => `item ${index + 1}`)
     await expect(tool('mission_start').execute({ goal: 'g', acceptance: many }, exec)).rejects.toThrow(/at most 12/u)
   })
+
+  it('exposes resumeFrom through oneOf and allows goal + acceptance', () => {
+    const params = tool('mission_start').parameters as {
+      anyOf?: unknown
+      oneOf?: {
+        type?: unknown
+        additionalProperties?: unknown
+        required?: unknown
+        properties?: Record<string, { type?: unknown, description?: unknown }>
+      }[]
+    }
+    expect(params.anyOf).toBeUndefined()
+    expect(params.oneOf).toHaveLength(2)
+    const [goalBranch, resumeBranch] = params.oneOf ?? []
+    expect(goalBranch?.type).toBe('object')
+    expect(goalBranch?.additionalProperties).toBe(false)
+    expect(goalBranch?.required).toEqual(['goal', 'acceptance'])
+    expect(goalBranch?.properties?.goal?.type).toBe('string')
+    expect(goalBranch?.properties?.acceptance?.type).toBe('array')
+    expect(resumeBranch?.type).toBe('object')
+    expect(resumeBranch?.additionalProperties).toBe(false)
+    expect(resumeBranch?.required).toEqual(['resumeFrom'])
+    expect(resumeBranch?.properties?.resumeFrom?.type).toBe('string')
+    expect(String(resumeBranch?.properties?.resumeFrom?.description)).toMatch(/archived|last/u)
+  })
+
+  it('starts from resumeFrom alone when only resumeFrom is passed', async () => {
+    await run('mission_start', { goal: '把搜索延迟降到 200ms 内', acceptance: ['p95 < 200ms', '测试全绿'] })
+    await run('mission_evidence', { kind: 'test', ref: 'run_1', acceptance: [1] })
+    await run('mission_close', { outcome: 'partial', summary: '一条没做完' })
+    const text = await tool('mission_start').execute({ resumeFrom: 'last' }, { agent: { id: 'session-resume-only' } })
+    const snapshot = parseSnapshot(text)
+    expect(snapshot?.resumedFrom).not.toBeNull()
+    expect(snapshot?.goal).toBe('把搜索延迟降到 200ms 内')
+    expect(snapshot?.acceptance.map((item) => item.text)).toEqual(['p95 < 200ms', '测试全绿'])
+    expect(snapshot?.evidence).toHaveLength(0)
+  })
 })
 
 describe('mission_evidence', () => {
@@ -106,8 +144,12 @@ describe('mission_evidence', () => {
     head = 'bbbbbbb'
     const snapshot = await run('mission_status')
     expect(snapshot.evidence[0].stale).toBe(true)
+    expect(snapshot.evidence[0].unverifiable).toBe(false)
     expect(snapshot.acceptance[0].covered).toBe(false)
+    expect(snapshot.acceptance[0].expired).toBe(true)
+    expect(snapshot.acceptance[0].unverifiable).toBe(false)
     expect(snapshot.counts.stale).toBe(1)
+    expect(snapshot.canClose).toBe(false)
   })
 
   it('reports delivered only when every criterion is covered by fresh measured evidence', async () => {
@@ -137,6 +179,128 @@ describe('mission_evidence', () => {
 
   it('refuses evidence without a mission', async () => {
     await expect(tool('mission_evidence').execute({ kind: 'test', ref: 'x' }, exec)).rejects.toThrow(/no mission/u)
+  })
+
+  it('binds measured evidence to the current HEAD when tip is omitted', async () => {
+    const full = 'c'.repeat(40)
+    head = full
+    await run('mission_start', { goal: 'g', acceptance: ['one'] })
+    const snapshot = await run('mission_evidence', { kind: 'test', ref: 'run_auto', acceptance: [1] })
+    expect(snapshot.evidence[0]?.tip).toBe(full)
+    expect(snapshot.evidence[0]).toMatchObject({ self: false, stale: false, unverifiable: false })
+    expect(snapshot.acceptance[0]).toMatchObject({ covered: true, unverifiable: false, expired: false, selfOnly: false })
+    expect(snapshot.canClose).toBe(true)
+    expect(snapshot.counts).toMatchObject({ measured: 1, unverifiable: 0 })
+  })
+
+  it('never covers measured evidence when HEAD is unknown', async () => {
+    const noGit = createTools(store, {}, {
+      head: async () => null,
+      now: () => new Date(Date.UTC(2026, 11, 18, 0, 0, clock++)),
+      verifyTip: async (tip) => tip,
+    })
+    const e = { agent: { id: 'session-nogit' } }
+    await noGit.find((t) => t.name === 'mission_start')!.execute({ goal: 'g', acceptance: ['one'] }, e)
+    const after = parseSnapshot(await noGit.find((t) => t.name === 'mission_evidence')!.execute({ kind: 'test', ref: 'run_1', acceptance: [1] }, e))
+    expect(after?.evidence[0]).toMatchObject({ tip: null, stale: false, unverifiable: true })
+    expect(after?.acceptance[0]).toMatchObject({ covered: false, expired: false, selfOnly: false, unverifiable: true })
+    expect(after?.counts.unverifiable).toBe(1)
+    expect(after?.canClose).toBe(false)
+    expect(after?.status).toBe('active')
+    await expect(noGit.find((t) => t.name === 'mission_close')!.execute({ outcome: 'delivered' }, e)).rejects.toThrow(/acceptance 1/u)
+    const read = parseSnapshot(await noGit.find((t) => t.name === 'mission_status')!.execute({}, e))
+    expect(read?.acceptance[0]?.unverifiable).toBe(true)
+    expect(read?.canClose).toBe(false)
+  })
+
+  it('never covers a measured record whose tip is not a sha', async () => {
+    const loose = createTools(store, {}, {
+      head: async () => 'aaaaaaa',
+      now: () => new Date(Date.UTC(2026, 11, 18, 0, 0, clock++)),
+      verifyTip: async (tip) => tip,
+    })
+    const e = { agent: { id: 'session-nonsha' } }
+    await loose.find((t) => t.name === 'mission_start')!.execute({ goal: 'g', acceptance: ['one'] }, e)
+    const after = parseSnapshot(await loose.find((t) => t.name === 'mission_evidence')!.execute({ kind: 'test', ref: 'run_1', tip: 'file-hash-abc', acceptance: [1] }, e))
+    expect(after?.evidence[0]).toMatchObject({ tip: 'file-hash-abc', stale: false, unverifiable: true })
+    expect(after?.acceptance[0]).toMatchObject({ covered: false, expired: false, selfOnly: false, unverifiable: true })
+    expect(after?.counts.unverifiable).toBe(1)
+    expect(after?.canClose).toBe(false)
+  })
+
+  it('marks a sha-tipped record unverifiable when HEAD is unknown', async () => {
+    const noGit = createTools(store, {}, {
+      head: async () => null,
+      now: () => new Date(),
+      verifyTip: async (tip) => tip,
+    })
+    const e = { agent: { id: 'session-nogit-tip' } }
+    await noGit.find((t) => t.name === 'mission_start')!.execute({ goal: 'g', acceptance: ['one'] }, e)
+    const after = parseSnapshot(await noGit.find((t) => t.name === 'mission_evidence')!.execute({ kind: 'test', ref: 'run_1', tip: 'aaaaaaa', acceptance: [1] }, e))
+    expect(after?.evidence[0]).toMatchObject({ tip: 'aaaaaaa', stale: false, unverifiable: true })
+    expect(after?.acceptance[0]).toMatchObject({ covered: false, expired: false, selfOnly: false, unverifiable: true })
+  })
+
+  it('keeps a note as a self-report with no fingerprint', async () => {
+    await run('mission_start', { goal: 'g', acceptance: ['one'] })
+    const after = await run('mission_evidence', { kind: 'note', ref: 'claim', note: 'done by hand', acceptance: [1] })
+    expect(after.evidence[0]).toMatchObject({ tip: null, self: true, stale: false, unverifiable: false })
+    expect(after.acceptance[0]).toMatchObject({ covered: false, selfOnly: true, expired: false, unverifiable: false })
+    expect(after.counts.unverifiable).toBe(0)
+  })
+
+  it('ignores a tip on a note: a self-report never binds HEAD and never goes stale', async () => {
+    await run('mission_start', { goal: 'g', acceptance: ['one'] })
+    const after = await run('mission_evidence', { kind: 'note', ref: 'claim', tip: 'bbbbbbb', acceptance: [1] })
+    expect(after.evidence[0]).toMatchObject({ tip: null, self: true, stale: false, unverifiable: false })
+    expect(after.counts).toMatchObject({ evidence: 1, measured: 0, self: 1, stale: 0, unverifiable: 0 })
+    expect(after.acceptance[0]).toMatchObject({ covered: false, selfOnly: true })
+  })
+
+  it('refuses a non-array acceptance argument instead of silently recording zero coverage', async () => {
+    await run('mission_start', { goal: 'g', acceptance: ['one'] })
+    await expect(tool('mission_evidence').execute({ kind: 'test', ref: 'run_1', acceptance: 1 }, exec)).rejects.toThrow(/\[mission:BAD_ARGUMENT\]/u)
+    const status = await run('mission_status')
+    expect(status.evidence).toHaveLength(0)
+  })
+
+  it('accepts file evidence with path:line and path:line:col suffixes and keeps the ref verbatim', async () => {
+    await run('mission_start', { goal: 'g', acceptance: ['one', 'two'] })
+    const line = await run('mission_evidence', { kind: 'file', ref: 'src/index.ts:10', tip: 'aaaaaaa', acceptance: [1] })
+    expect(line.evidence[0]?.ref).toBe('src/index.ts:10')
+    expect(line.acceptance[0]?.covered).toBe(true)
+    const col = await run('mission_evidence', { kind: 'file', ref: 'src/index.ts:10:5', tip: 'aaaaaaa', acceptance: [2] })
+    expect(col.evidence[1]?.ref).toBe('src/index.ts:10:5')
+    expect(col.acceptance[1]?.covered).toBe(true)
+    expect(col.status).toBe('delivered')
+  })
+
+  it('refuses file evidence that names a missing path or a directory', async () => {
+    await run('mission_start', { goal: 'g', acceptance: ['one'] })
+    await expect(tool('mission_evidence').execute({ kind: 'file', ref: 'src/definitely-missing.ts', acceptance: [1] }, exec)).rejects.toThrow(/\[mission:FILE_NOT_FOUND\].*next:/u)
+    await expect(tool('mission_evidence').execute({ kind: 'file', ref: 'src', acceptance: [1] }, exec)).rejects.toThrow(/\[mission:FILE_NOT_FOUND\]/u)
+    const status = await run('mission_status')
+    expect(status.evidence).toHaveLength(0)
+    expect(status.acceptance[0]?.covered).toBe(false)
+  })
+
+  it('resolves file evidence against the session working directory', async () => {
+    const workdir = await mkdtemp(join(tmpdir(), 'mission-deck-cwd-'))
+    dirs.push(workdir)
+    await writeFile(join(workdir, 'receipt.txt'), 'ok')
+    const scoped = createTools(store, {}, {
+      head: async () => 'aaaaaaa',
+      now: () => new Date(Date.UTC(2026, 11, 18, 0, 0, clock++)),
+      verifyTip: async (tip) => tip,
+      cwd: async () => workdir,
+    })
+    const e = { agent: { id: 'session-cwd' } }
+    await scoped.find((t) => t.name === 'mission_start')!.execute({ goal: 'g', acceptance: ['one'] }, e)
+    const evidence = scoped.find((t) => t.name === 'mission_evidence')!
+    const ok = parseSnapshot(await evidence.execute({ kind: 'file', ref: 'receipt.txt', acceptance: [1] }, e))
+    expect(ok?.evidence[0]?.ref).toBe('receipt.txt')
+    expect(ok?.acceptance[0]?.covered).toBe(true)
+    await expect(evidence.execute({ kind: 'file', ref: 'missing.txt', acceptance: [1] }, e)).rejects.toThrow(/\[mission:FILE_NOT_FOUND\]/u)
   })
 })
 
@@ -416,5 +580,243 @@ describe('review gate (review: required)', () => {
     await tools5.find((t) => t.name === 'mission_start')!.execute({ goal: 'g', acceptance: ['one'] }, e)
     await tools5.find((t) => t.name === 'mission_evidence')!.execute({ kind: 'test', ref: 'run_1', acceptance: [1] }, e)
     await expect(tools5.find((t) => t.name === 'mission_review')!.execute({}, e)).rejects.toThrow(/REVIEW_UNAVAILABLE/u)
+  })
+
+  it('clears the old mapping on a new review and refuses the superseded reviewer', async () => {
+    const ids = ['rev-1', 'rev-2']
+    let next = 0
+    const tools4 = createTools(store, { review: 'required' }, {
+      head: async () => head,
+      now: () => new Date(Date.UTC(2026, 11, 18, 0, 0, clock++)),
+      verifyTip: async (tip) => tip,
+      startReview: async () => ({ reviewerSessionId: ids[next++]! }),
+    })
+    const e = { agent: { id: 'session-supersede' } }
+    const { review, verdict, close } = await prepare(tools4, 'session-supersede')
+
+    await review.execute({}, e)
+    expect(await readReviewRequest(store, 'rev-1')).not.toBeNull()
+
+    // New evidence changes the digest, so a fresh review round is required.
+    await tools4.find((t) => t.name === 'mission_evidence')!.execute({ kind: 'test', ref: 'run_2', tip: head, acceptance: [1] }, e)
+    const requested = JSON.parse(await review.execute({}, e)) as { id: string, review: { status: string, reviewer: string } }
+    expect(requested.review).toMatchObject({ status: 'requested', reviewer: 'rev-2' })
+    // Now that the new reviewer started, the old mapping has been cleared.
+    expect(await readReviewRequest(store, 'rev-1')).toBeNull()
+    await expect(verdict.execute({ verdict: 'pass', basis: '搜索延迟' }, { agent: { id: 'rev-1' } })).rejects.toThrow(/NO_REVIEW_REQUEST/u)
+
+    // Even if the old reviewer's mapping is re-created for the active digest, the
+    // journal names rev-2, so the superseded reviewer is still refused.
+    const mapping = await readReviewRequest(store, 'rev-2')
+    expect(mapping).not.toBeNull()
+    await writeReviewRequest(store, 'rev-1', {
+      coordinatorSessionId: 'session-supersede',
+      missionId: requested.id,
+      digest: mapping!.digest,
+      requestedAt: new Date().toISOString(),
+    })
+    await expect(verdict.execute({ verdict: 'pass', basis: '搜索延迟' }, { agent: { id: 'rev-1' } })).rejects.toThrow(/NO_REVIEW_REQUEST/u)
+    const pending = JSON.parse(await tools4.find((t) => t.name === 'mission_status')!.execute({}, e)) as { review: { status: string, reviewer: string } }
+    expect(pending.review).toMatchObject({ status: 'requested', reviewer: 'rev-2' })
+
+    // The reviewer of the current round records the fresh pass.
+    await verdict.execute({ verdict: 'pass', basis: '搜索延迟降到 200ms 内' }, { agent: { id: 'rev-2' } })
+    const passed = JSON.parse(await tools4.find((t) => t.name === 'mission_status')!.execute({}, e)) as { review: { status: string, fresh: boolean, reviewer: string } }
+    expect(passed.review).toMatchObject({ status: 'passed', fresh: true, reviewer: 'rev-2' })
+    const closed = JSON.parse(await close.execute({ outcome: 'delivered' }, e)) as { outcome: string }
+    expect(closed.outcome).toBe('delivered')
+  })
+
+  it('does not let a late pass from the superseded reviewer replace the new round objection', async () => {
+    const ids = ['rev-1', 'rev-2']
+    let next = 0
+    const tools4 = createTools(store, { review: 'required' }, {
+      head: async () => head,
+      now: () => new Date(Date.UTC(2026, 11, 18, 0, 0, clock++)),
+      verifyTip: async (tip) => tip,
+      startReview: async () => ({ reviewerSessionId: ids[next++]! }),
+    })
+    const e = { agent: { id: 'session-late-pass' } }
+    const { review, verdict, close } = await prepare(tools4, 'session-late-pass')
+    await review.execute({}, e)
+    await tools4.find((t) => t.name === 'mission_evidence')!.execute({ kind: 'test', ref: 'run_2', tip: head, acceptance: [1] }, e)
+    await review.execute({}, e)
+    const waiting = JSON.parse(await tools4.find((t) => t.name === 'mission_status')!.execute({}, e)) as { review: { status: string, reviewer: string } }
+    expect(waiting.review).toMatchObject({ status: 'requested', reviewer: 'rev-2' })
+
+    // The new reviewer objects; a late pass from the superseded reviewer must not land.
+    await verdict.execute({ verdict: 'object', basis: '搜索延迟降到 200ms 内', reason: '缺 p95 实测', fix: '补 p95 基准' }, { agent: { id: 'rev-2' } })
+    await expect(verdict.execute({ verdict: 'pass', basis: '搜索延迟降到 200ms 内' }, { agent: { id: 'rev-1' } })).rejects.toThrow(/NO_REVIEW_REQUEST/u)
+    const status = JSON.parse(await tools4.find((t) => t.name === 'mission_status')!.execute({}, e)) as { review: { status: string, fresh: boolean, reviewer: string } }
+    expect(status.review).toMatchObject({ status: 'objected', fresh: true, reviewer: 'rev-2' })
+    await expect(close.execute({ outcome: 'delivered' }, e)).rejects.toThrow(/REVIEW_OBJECTED/u)
+  })
+
+  it('keeps the old reviewer mapping usable when starting the next reviewer fails', async () => {
+    let calls = 0
+    const tools4 = createTools(store, { review: 'required' }, {
+      head: async () => head,
+      now: () => new Date(Date.UTC(2026, 11, 18, 0, 0, clock++)),
+      verifyTip: async (tip) => tip,
+      startReview: async () => {
+        calls += 1
+        return calls === 1 ? { reviewerSessionId: 'rev-1' } : null
+      },
+    })
+    const e = { agent: { id: 'session-review-fail' } }
+    const { review, verdict } = await prepare(tools4, 'session-review-fail')
+    await review.execute({}, e)
+    expect(await readReviewRequest(store, 'rev-1')).not.toBeNull()
+
+    // A failed attempt to start another reviewer must not invalidate the first one.
+    await expect(review.execute({}, e)).rejects.toThrow(/REVIEW_UNAVAILABLE/u)
+    expect(await readReviewRequest(store, 'rev-1')).not.toBeNull()
+    const recorded = JSON.parse(await verdict.execute({ verdict: 'pass', basis: '搜索延迟降到 200ms 内' }, { agent: { id: 'rev-1' } })) as { ok: boolean }
+    expect(recorded.ok).toBe(true)
+  })
+
+  it('clears a pending reviewer mapping when the mission closes', async () => {
+    const tools4 = reviewing()
+    const { review, close } = await prepare(tools4, 'session-close-review')
+    await review.execute({}, { agent: { id: 'session-close-review' } })
+    expect(await readReviewRequest(store, 'rev-1')).not.toBeNull()
+    await close.execute({ outcome: 'partial', summary: 'stopped' }, { agent: { id: 'session-close-review' } })
+    expect(await readReviewRequest(store, 'rev-1')).toBeNull()
+  })
+
+  it('refuses a verdict whose mapping digest does not match the active request', async () => {
+    const tools4 = reviewing()
+    const { review, verdict, exec } = await prepare(tools4, 'session-stale-map')
+    const requested = JSON.parse(await review.execute({}, exec)) as { id: string }
+    await writeReviewRequest(store, 'rev-1', {
+      coordinatorSessionId: 'session-stale-map',
+      missionId: requested.id,
+      digest: '0000000000000000',
+      requestedAt: new Date().toISOString(),
+    })
+    await expect(verdict.execute({ verdict: 'pass', basis: '搜索延迟' }, { agent: { id: 'rev-1' } })).rejects.toThrow(/REVIEW_STALE/u)
+    const status = JSON.parse(await tools4.find((t) => t.name === 'mission_status')!.execute({}, exec)) as { review: { status: string } }
+    expect(status.review.status).toBe('requested')
+  })
+
+  it('refuses a verdict whose digest went stale after the request', async () => {
+    const tools4 = reviewing()
+    const { review, verdict, exec } = await prepare(tools4, 'session-stale-verdict')
+    await review.execute({}, exec)
+    await tools4.find((t) => t.name === 'mission_evidence')!.execute({ kind: 'test', ref: 'run_2', tip: head, acceptance: [1] }, exec)
+    await expect(verdict.execute({ verdict: 'pass', basis: '搜索延迟' }, { agent: { id: 'rev-1' } })).rejects.toThrow(/REVIEW_STALE/u)
+    const status = JSON.parse(await tools4.find((t) => t.name === 'mission_status')!.execute({}, exec)) as { review: { status: string, fresh: boolean } }
+    expect(status.review).toMatchObject({ status: 'requested', fresh: false })
+  })
+})
+
+describe('canClose mirrors the close gates', () => {
+  async function seedCovered(session: string, missionId: string): Promise<void> {
+    await store.append(session, { v: 1, at: new Date().toISOString(), kind: 'mission/started', missionId, goal: 'g', acceptance: ['one'] })
+    await store.append(session, {
+      v: 1,
+      at: new Date().toISOString(),
+      kind: 'mission/evidence',
+      missionId,
+      evidence: { id: 'e-1', kind: 'test', ref: 'run_1', tip: 'aaaaaaa', acceptance: [1] },
+    })
+  }
+
+  it('is true with the default policy once every criterion is covered and the mission is open', async () => {
+    await run('mission_start', { goal: 'g', acceptance: ['one'] })
+    const open = await run('mission_evidence', { kind: 'test', ref: 'run_1', acceptance: [1] })
+    expect(open.acceptance[0]?.covered).toBe(true)
+    expect(open.canClose).toBe(true)
+    const closed = await run('mission_close', { outcome: 'delivered' })
+    expect(closed.outcome).toBe('delivered')
+    expect(closed.canClose).toBe(false)
+  })
+
+  it('is false while gate: user lacks an approved plan, and close agrees', async () => {
+    const gatedTools = createTools(store, { gate: 'user' }, {
+      head: async () => head,
+      now: () => new Date(Date.UTC(2026, 11, 18, 0, 0, clock++)),
+      verifyTip: async (tip) => tip,
+    })
+    const e = { agent: { id: 'session-gate-canclose' } }
+    await seedCovered('session-gate-canclose', 'm-gate')
+    const t = (name: string) => gatedTools.find((candidate) => candidate.name === name)!
+
+    let snap = parseSnapshot(await t('mission_status').execute({}, e))
+    expect(snap?.acceptance[0]?.covered).toBe(true)
+    expect(snap?.canClose).toBe(false)
+
+    await t('mission_plan').execute({ steps: [{ id: 's1', text: 'do it' }], basis: 'g' }, e)
+    snap = parseSnapshot(await t('mission_status').execute({}, e))
+    expect(snap?.plan?.status).toBe('pending')
+    expect(snap?.canClose).toBe(false)
+    await expect(t('mission_close').execute({ outcome: 'delivered' }, e)).rejects.toThrow(/PLAN_NOT_APPROVED/u)
+
+    await store.append('session-gate-canclose', { v: 1, at: new Date().toISOString(), kind: 'mission/plan-approved', missionId: 'm-gate', planId: 1 })
+    snap = parseSnapshot(await t('mission_status').execute({}, e))
+    expect(snap?.canClose).toBe(true)
+    const closed = parseSnapshot(await t('mission_close').execute({ outcome: 'delivered' }, e))
+    expect(closed?.outcome).toBe('delivered')
+    expect(closed?.canClose).toBe(false)
+  })
+
+  it('is false under review: required until a fresh pass verdict exists, and close agrees', async () => {
+    const ids = ['rev-1', 'rev-2']
+    let next = 0
+    const revTools = createTools(store, { review: 'required' }, {
+      head: async () => head,
+      now: () => new Date(Date.UTC(2026, 11, 18, 0, 0, clock++)),
+      verifyTip: async (tip) => tip,
+      startReview: async () => ({ reviewerSessionId: ids[next++]! }),
+    })
+    const e = { agent: { id: 'session-review-canclose' } }
+    const t = (name: string) => revTools.find((candidate) => candidate.name === name)!
+    await t('mission_start').execute({ goal: '把搜索延迟降到 200ms 内', acceptance: ['p95 < 200ms'] }, e)
+    await t('mission_evidence').execute({ kind: 'test', ref: 'run_1', acceptance: [1] }, e)
+    let snap = parseSnapshot(await t('mission_status').execute({}, e))
+    expect(snap?.acceptance[0]?.covered).toBe(true)
+    expect(snap?.canClose).toBe(false)
+    await expect(t('mission_close').execute({ outcome: 'delivered' }, e)).rejects.toThrow(/REVIEW_REQUIRED/u)
+
+    await t('mission_review').execute({}, e)
+    snap = parseSnapshot(await t('mission_status').execute({}, e))
+    expect(snap?.review?.status).toBe('requested')
+    expect(snap?.canClose).toBe(false)
+
+    await t('mission_verdict').execute({ verdict: 'object', basis: '搜索延迟', reason: '缺 p95 实测', fix: '补 p95 基准' }, { agent: { id: 'rev-1' } })
+    snap = parseSnapshot(await t('mission_status').execute({}, e))
+    expect(snap?.review).toMatchObject({ status: 'objected', fresh: true })
+    expect(snap?.canClose).toBe(false)
+    await expect(t('mission_close').execute({ outcome: 'delivered' }, e)).rejects.toThrow(/REVIEW_OBJECTED/u)
+
+    await t('mission_review').execute({}, e)
+    await t('mission_verdict').execute({ verdict: 'pass', basis: '搜索延迟降到 200ms 内' }, { agent: { id: 'rev-2' } })
+    snap = parseSnapshot(await t('mission_status').execute({}, e))
+    expect(snap?.review).toMatchObject({ status: 'passed', fresh: true, reviewer: 'rev-2' })
+    expect(snap?.canClose).toBe(true)
+    const closed = parseSnapshot(await t('mission_close').execute({ outcome: 'delivered', summary: 'done' }, e))
+    expect(closed?.outcome).toBe('delivered')
+    expect(closed?.canClose).toBe(false)
+  })
+
+  it('is false under acceptance: user even when covered, and close still asks the user', async () => {
+    let asked = 0
+    const accTools = createTools(store, { acceptance: 'user' }, {
+      head: async () => head,
+      now: () => new Date(Date.UTC(2026, 11, 18, 0, 0, clock++)),
+      verifyTip: async (tip) => tip,
+      askAcceptance: async () => { asked += 1; return { approved: true } },
+    })
+    const e = { agent: { id: 'session-accept-canclose' } }
+    const t = (name: string) => accTools.find((candidate) => candidate.name === name)!
+    await t('mission_start').execute({ goal: 'g', acceptance: ['one'] }, e)
+    const snap = parseSnapshot(await t('mission_evidence').execute({ kind: 'test', ref: 'run_1', acceptance: [1] }, e))
+    expect(snap?.acceptance[0]?.covered).toBe(true)
+    expect(snap?.canClose).toBe(false)
+    const closed = parseSnapshot(await t('mission_close').execute({ outcome: 'delivered' }, e))
+    expect(closed?.outcome).toBe('delivered')
+    expect(closed?.acceptedBy).toBe('user')
+    expect(closed?.canClose).toBe(false)
+    expect(asked).toBe(1)
   })
 })

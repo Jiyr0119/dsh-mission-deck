@@ -1,6 +1,6 @@
 name: Compatibility matrix
 
-# The starter pins the platform packages it compiles against: that is what makes it
+# The starter pins the platform package it compiles against: that is what makes it
 # reproducible, and also what makes it blind. This job asks the forward-looking
 # question on a schedule — does the next published DSH line still typecheck, build and
 # pass the suite against the code as committed?
@@ -8,12 +8,16 @@ name: Compatibility matrix
 # It never publishes and never touches the profile. When a leg goes red, the answer is
 # a maintenance commit (or a documented non-goal), not a hotfix in the release flow.
 #
-# The `pinned` leg is an exact version and always runs for real. `next` and `alpha` are
-# moving dist-tags, so they are probed first: if the tag is missing, the three platform
-# packages disagree on it, or the tagged version is not published yet (0.3.0-rc.4 was
-# exactly this), the leg is skipped with a notice naming the reason instead of turning
-# the matrix red. Once a leg resolves, it runs the real typecheck/build/test/smoke
-# steps and a failure there is still red — nothing here uses `continue-on-error`.
+# `@deepseek-ai/dsh-typert-protocol` is the only platform devDependency; `cordis` keeps
+# its declared peer/dev range and the matrix does not guess at it. The `pinned` leg is
+# an exact version and always runs for real. `next` and `alpha` are moving dist-tags, so
+# they are probed first: if the tag is missing, or the tagged version is not published
+# yet, the leg is skipped with a notice naming the reason instead of turning the matrix
+# red. Once a leg resolves, it runs the real typecheck/build/test/smoke steps and a
+# failure there is still red — nothing here uses `continue-on-error`.
+#
+# Pinned DSH version (kept in sync with package.json devDependency by scripts/compat.mjs):
+# pinned-dsh: 0.3.0-rc.4
 
 on:
   schedule:
@@ -49,7 +53,7 @@ jobs:
         run: node scripts/compat.mjs --probe next alpha
 
   pinned:
-    name: dsh pinned (0.3.0-rc.2)
+    name: dsh pinned (0.3.0-rc.4)
     # No `needs: probe`: the pinned leg is an exact version and must run even when a
     # moving tag is unavailable (or the probe itself fails).
     runs-on: ubuntu-latest
@@ -63,10 +67,10 @@ jobs:
           node-version: 24
           cache: pnpm
 
-      # Rewrites package.json: the three platform devDependencies to the leg's DSH
-      # version, and cordis to the range that version declares as its peer.
-      - name: Point platform dependencies at the leg
-        run: node scripts/compat.mjs --dsh 0.3.0-rc.2
+      # Rewrites package.json: the platform devDependency (`dsh-typert-protocol`) to the
+      # leg's exact DSH version. `cordis` keeps its declared peer/dev range.
+      - name: Point the platform dependency at the leg
+        run: node scripts/compat.mjs --dsh 0.3.0-rc.4
 
       # The lockfile still describes the pinned leg; this leg resolves its own tree.
       - run: pnpm install --no-frozen-lockfile
@@ -90,9 +94,10 @@ jobs:
           node-version: 24
           cache: pnpm
 
-      # Rewrites package.json: the three platform devDependencies to the leg's DSH
-      # version, and cordis to the range that version declares as its peer.
-      - name: Point platform dependencies at the leg
+      # Rewrites package.json: the platform devDependency to the version behind the
+      # `next` dist-tag. `cordis` keeps its declared peer/dev range; the pinned leg in
+      # this workflow is left untouched (only exact `--dsh` targets sync it).
+      - name: Point the platform dependency at the leg
         run: node scripts/compat.mjs --dsh next
 
       # The lockfile still describes the pinned leg; this leg resolves its own tree.
@@ -117,9 +122,10 @@ jobs:
           node-version: 24
           cache: pnpm
 
-      # Rewrites package.json: the three platform devDependencies to the leg's DSH
-      # version, and cordis to the range that version declares as its peer.
-      - name: Point platform dependencies at the leg
+      # Rewrites package.json: the platform devDependency to the version behind the
+      # `alpha` dist-tag. `cordis` keeps its declared peer/dev range; the pinned leg in
+      # this workflow is left untouched (only exact `--dsh` targets sync it).
+      - name: Point the platform dependency at the leg
         run: node scripts/compat.mjs --dsh alpha
 
       # The lockfile still describes the pinned leg; this leg resolves its own tree.

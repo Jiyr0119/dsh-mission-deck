@@ -14,16 +14,17 @@
  */
 import type { Context } from '@deepseek-ai/cordis';
 import { TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol';
-import { type ContextBudgetView } from '../shared';
+import { type ClosePolicy, type ContextBudgetView } from '../shared';
 import type { MissionStore } from './store';
 /**
  * Serialize the current card for one session.
  * @param store - journal to read.
  * @param sessionId - target session; empty is refused, not defaulted.
  * @param head - current HEAD sha, or null.
+ * @param policy - close gates in effect; omitted means no gates.
  * @returns the snapshot JSON the panel renders.
  */
-export declare function missionSnapshotText(store: MissionStore, sessionId: string, head: string | null): Promise<string>;
+export declare function missionSnapshotText(store: MissionStore, sessionId: string, head: string | null, policy?: ClosePolicy): Promise<string>;
 /** Resolvers the panel channel needs from the Host. */
 export interface MissionDeckServiceOptions {
     /** Working directory of a session, when its live Agent is known. */
@@ -32,6 +33,8 @@ export interface MissionDeckServiceOptions {
     readonly contextOf?: (sessionId: string) => ContextBudgetView | null;
     /** Swarm board directory; defaults to `<DSH_HOME>/storages/swarm-board`. */
     readonly swarmStateDir?: string;
+    /** Close gates in effect for the card (`gate` / `acceptance` / `review`); omitted means no gates. */
+    readonly policy?: () => ClosePolicy;
 }
 /** Host half of the panel channel. */
 export declare class MissionDeckService extends TypertRemoteService {

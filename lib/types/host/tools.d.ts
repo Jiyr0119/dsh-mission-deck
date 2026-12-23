@@ -95,6 +95,18 @@ export declare function verifyTip(tip: string, cwd: string): Promise<string | nu
  * @returns the short sha, or null when git is absent or this is not a repository.
  */
 export declare function headOf(cwd?: string): Promise<string | null>;
+/**
+ * Whether a `file` evidence reference names an existing regular file.
+ *
+ * The path is resolved against the session working directory. `path:line` and
+ * `path:line:col` suffixes are accepted: the reference is tried verbatim first (a
+ * real file may contain a colon), then with the line suffix stripped. A directory is
+ * not a file.
+ * @param ref - evidence reference as recorded.
+ * @param cwd - session working directory.
+ * @returns true when one candidate is an existing regular file.
+ */
+export declare function fileRefExists(ref: string, cwd: string): Promise<boolean>;
 /** One tool definition, typed loosely because the platform's tool types are injected. */
 export interface MissionTool {
     readonly name: string;

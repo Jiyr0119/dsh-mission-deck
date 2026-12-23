@@ -17,6 +17,8 @@
  * @module @jiyr0119/dsh-mission-deck/host/tools
  */
 import { execFile } from 'node:child_process'
+import { stat } from 'node:fs/promises'
+import { isAbsolute, resolve } from 'node:path'
 import {
   ACCEPTANCE_MAX,
   EVIDENCE_KINDS,
@@ -29,6 +31,7 @@ import {
   encodeSnapshot,
   formatMarkdown,
   newMissionId,
+  type ClosePolicy,
   type EvidenceKind,
   type MissionOutcome,
   type MissionSnapshot,
@@ -38,6 +41,7 @@ import { digestOfFields, replayAll, snapshotOf, type MissionState } from './miss
 import { readField, type ConfigField } from './config'
 import { findCard, writeCard } from './archive'
 import { clearReviewRequest, readReviewRequest, writeReviewRequest } from './review'
+import { withLock } from './lock'
 
 /** Settings the tools read on every call. */
 export interface MissionToolsConfig {
@@ -110,16 +114,6 @@ export interface MissionToolsOptions {
   readonly startReview?: (request: ReviewStartRequest) => Promise<{ reviewerSessionId: string } | null>
 }
 
-/** In-process serialization per journal file, so read-modify-append cannot interleave. */
-const LOCKS = new Map<string, Promise<unknown>>()
-
-function withLock<T>(key: string, run: () => Promise<T>): Promise<T> {
-  const previous = LOCKS.get(key) ?? Promise.resolve()
-  const next = previous.then(run, run)
-  LOCKS.set(key, next.catch(() => undefined))
-  return next
-}
-
 /** Tool result text is JSON; `render` turns it into one text block. */
 const textOutput = {
   schema: { type: 'string' as const },
@@ -182,6 +176,32 @@ export function headOf(cwd: string = process.cwd()): Promise<string | null> {
   })
 }
 
+/**
+ * Whether a `file` evidence reference names an existing regular file.
+ *
+ * The path is resolved against the session working directory. `path:line` and
+ * `path:line:col` suffixes are accepted: the reference is tried verbatim first (a
+ * real file may contain a colon), then with the line suffix stripped. A directory is
+ * not a file.
+ * @param ref - evidence reference as recorded.
+ * @param cwd - session working directory.
+ * @returns true when one candidate is an existing regular file.
+ */
+export async function fileRefExists(ref: string, cwd: string): Promise<boolean> {
+  const candidates = [ref]
+  const stripped = ref.replace(/:\d+(?::\d+)?$/u, '')
+  if (stripped !== ref) candidates.push(stripped)
+  for (const candidate of candidates) {
+    const path = isAbsolute(candidate) ? candidate : resolve(cwd, candidate)
+    try {
+      if ((await stat(path)).isFile()) return true
+    } catch {
+      /* try the next candidate */
+    }
+  }
+  return false
+}
+
 /** Read the calling session id from the platform exec object. */
 function sessionOf(exec: unknown, fallback?: () => string): string {
   const agent = (exec as { agent?: { id?: unknown } } | undefined)?.agent
@@ -242,6 +262,21 @@ export function createTools(
   const gate = (): 'off' | 'user' => (String(readField(config.gate, 'off')).trim().toLowerCase() === 'user' ? 'user' : 'off')
   const acceptance = (): 'auto' | 'user' => (String(readField(config.acceptance, 'auto')).trim().toLowerCase() === 'user' ? 'user' : 'auto')
   const reviewRequired = (): boolean => String(readField(config.review, 'off')).trim().toLowerCase() === 'required'
+  /** Close gates in effect for the card snapshot (mirrors mission_close's checks). */
+  const policy = (): ClosePolicy => ({
+    gate: gate(),
+    acceptance: acceptance(),
+    review: reviewRequired() ? 'required' : 'off',
+  })
+
+  /** Session working directory, falling back to the Host process cwd. */
+  const cwdOf = async (exec: unknown): Promise<string> => {
+    try {
+      return (await options.cwd?.(exec)) ?? process.cwd()
+    } catch {
+      return process.cwd()
+    }
+  }
 
   /** Stable digest of the evidence the user is asked to accept. */
   const digestOf = (snapshot: MissionSnapshot): string => digestOfFields(snapshot.acceptance, snapshot.evidence)
@@ -268,25 +303,41 @@ export function createTools(
     description:
       'Open a mission in this conversation: freeze the user\'s goal and 1-12 acceptance criteria before doing any work. '
       + 'The criteria cannot be added to later, so "delivered" cannot be reached by moving the line. '
+      + 'Pass `resumeFrom` (an archived mission id or `last`) alone to copy the goal and criteria of a closed card instead. '
       + 'A conversation has at most one open mission; close it with mission_close before starting the next. '
       + 'Call it only when the user asked for a multi-step deliverable; a one-line answer needs no mission.',
     parameters: {
-      type: 'object',
-      additionalProperties: false,
-      required: ['goal', 'acceptance'],
-      properties: {
-        goal: {
-          type: 'string',
-          description: `The user's goal in their own words (quoted from their request), at most ${GOAL_MAX} characters.`,
+      // One of two shapes. `oneOf` (not `anyOf`) is the union keyword the DSH tool
+      // schema subset supports; the branches mirror the two accepted call forms.
+      oneOf: [
+        {
+          type: 'object',
+          additionalProperties: false,
+          required: ['goal', 'acceptance'],
+          properties: {
+            goal: {
+              type: 'string',
+              description: `The user's goal in their own words (quoted from their request), at most ${GOAL_MAX} characters.`,
+            },
+            acceptance: {
+              type: 'array',
+              description: `1-${ACCEPTANCE_MAX} checkable criteria; each one must be provable by a command, a file change or a review.`,
+              items: { type: 'string' },
+            },
+          },
         },
-        acceptance: {
-          type: 'array',
-          description: `1-${ACCEPTANCE_MAX} checkable criteria; each one must be provable by a command, a file change or a review.`,
-          items: { type: 'string' },
-          minItems: 1,
-          maxItems: ACCEPTANCE_MAX,
+        {
+          type: 'object',
+          additionalProperties: false,
+          required: ['resumeFrom'],
+          properties: {
+            resumeFrom: {
+              type: 'string',
+              description: 'Resume an archived card instead of passing goal + acceptance: a mission id (m-…), or `last` for the newest archived card in this session\'s working directory. When set, goal and acceptance are copied from the card and evidence starts empty.',
+            },
+          },
         },
-      },
+      ],
     },
     output: textOutput,
     async execute(args, exec): Promise<string> {
@@ -340,7 +391,7 @@ export function createTools(
           if (states.some((state) => state.id === id)) break
         }
         if (!states.some((state) => state.id === id)) fail('ID_COLLISION', 'could not allocate a unique mission id', 'retry mission_start')
-        return encodeSnapshot(snapshotOf(states, await head(exec), now().toISOString()))
+        return encodeSnapshot(snapshotOf(states, await head(exec), now().toISOString(), policy()))
       })
     },
   }
@@ -424,7 +475,7 @@ export function createTools(
           recorded: gate() !== 'user',
         })
         const next = await readStates(sessionId)
-        return encodeSnapshot(snapshotOf(next, await head(exec), now().toISOString()))
+        return encodeSnapshot(snapshotOf(next, await head(exec), now().toISOString(), policy()))
       })
     },
   }
@@ -433,8 +484,11 @@ export function createTools(
     name: 'mission_evidence',
     description:
       'Record one piece of evidence against the open mission. A measured kind (test, file, commit, review) can cover acceptance criteria; '
-      + '`note` is a self-report and never counts as proof. Pass `tip` with the short git commit sha the evidence was produced at; '
-      + 'once HEAD moves past it the record is marked stale and stops covering its criteria. Returns the updated card snapshot (JSON).',
+      + '`note` is a self-report and never counts as proof. In a git repository, measured evidence without `tip` is bound to the current HEAD automatically; '
+      + 'outside a git repository (or when HEAD is unknown) it is marked unverifiable and never covers a criterion. '
+      + 'Pass `tip` to name the commit the evidence was produced at; it is verified as a real commit and once HEAD moves past it the record is marked stale and stops covering its criteria. '
+      + '`file` evidence must point to an existing regular file (path, or path:line / path:line:col), resolved against the session working directory. '
+      + 'Returns the updated card snapshot (JSON).',
     parameters: {
       type: 'object',
       additionalProperties: false,
@@ -451,7 +505,7 @@ export function createTools(
         },
         tip: {
           type: 'string',
-          description: 'Optional commit fingerprint: a short (7-40 hex) git sha this evidence was produced at. Evidence whose sha no longer equals HEAD is marked stale.',
+          description: 'Optional commit fingerprint: a short (7-40 hex) git sha this evidence was produced at. Omit to bind to the current HEAD automatically in a git repository; a sha that no longer matches HEAD marks the record stale, and a missing or non-sha tip with unknown HEAD is unverifiable.',
         },
         note: {
           type: 'string',
@@ -473,18 +527,33 @@ export function createTools(
         fail('BAD_KIND', `kind must be one of ${EVIDENCE_KINDS.join(', ')}`, 'use test, file, commit, review or note')
       }
       const ref = textArg(input.ref, 'ref', EVIDENCE_REF_MAX)
-      let tip = input.tip === undefined ? null : textArg(input.tip, 'tip', 120)
-      if (tip !== null) {
-        let cwd = process.cwd()
-        try {
-          cwd = (await options.cwd?.(exec)) ?? process.cwd()
-        } catch {
-          cwd = process.cwd()
+      const measured = kind !== 'note'
+      // A note is a self-report: any tip is ignored so it can never go stale or be
+      // mistaken for measured evidence bound to HEAD.
+      let tip = measured && input.tip !== undefined ? textArg(input.tip, 'tip', 120) : null
+
+      if (kind === 'file') {
+        const cwd = await cwdOf(exec)
+        if (!(await fileRefExists(ref, cwd))) {
+          fail(
+            'FILE_NOT_FOUND',
+            `file evidence must name an existing regular file: ${ref} (resolved against ${cwd})`,
+            'pass a path that exists in the session working directory (path, path:line or path:line:col), or use kind note for a claim',
+          )
         }
+      }
+
+      if (tip !== null) {
         const verify = options.verifyTip ?? verifyTip
-        const verified = await verify(tip, cwd)
+        const verified = await verify(tip, await cwdOf(exec))
         if (verified === null) fail('TIP_NOT_COMMIT', `tip ${tip} is not a commit in this repository`, 'pass the current commit sha (git rev-parse HEAD) or omit tip')
         tip = verified
+      } else if (measured) {
+        // Auto-bind measured evidence to the current HEAD. Outside a git repository
+        // (or when HEAD is unknown) the tip stays null and the record is shown as
+        // unverifiable: it never covers a criterion.
+        const current = await head(exec)
+        tip = typeof current === 'string' && current.trim() !== '' ? current.trim() : null
       }
       const note = input.note === undefined ? null : textArg(input.note, 'note', NOTE_MAX)
 
@@ -497,6 +566,9 @@ export function createTools(
       }
       requirePlan(open)
 
+      if (input.acceptance !== undefined && !Array.isArray(input.acceptance)) {
+        fail('BAD_ARGUMENT', 'acceptance must be an array of 1-based acceptance ids', 'pass acceptance as an integer array, or omit it')
+      }
       const covered = Array.isArray(input.acceptance)
         ? input.acceptance.map((item) => {
             if (typeof item !== 'number' || !Number.isInteger(item)) fail('BAD_ACCEPTANCE_ID', 'acceptance ids must be integers', 'pass 1-based integer ids')
@@ -520,7 +592,7 @@ export function createTools(
         },
       })
       const next = await readStates(sessionId)
-      return encodeSnapshot(snapshotOf(next, await head(exec), now().toISOString()))
+      return encodeSnapshot(snapshotOf(next, await head(exec), now().toISOString(), policy()))
       })
     },
   }
@@ -537,7 +609,7 @@ export function createTools(
       const sessionId = sessionOf(exec, options.sessionId)
       const states = await readStates(sessionId)
       if (states.length === 0) return encodeSnapshot(emptySnapshot())
-      return encodeSnapshot(snapshotOf(states, await head(exec), now().toISOString()))
+      return encodeSnapshot(snapshotOf(states, await head(exec), now().toISOString(), policy()))
     },
   }
 
@@ -559,7 +631,7 @@ export function createTools(
           fail('MISSION_CLOSED', `mission ${states[states.length - 1]!.id} is closed`, 'call mission_start to open a new one')
         }
         const currentHead = await head(exec)
-        const snapshot = snapshotOf(states, currentHead, now().toISOString())
+        const snapshot = snapshotOf(states, currentHead, now().toISOString(), policy())
         const missing = snapshot.acceptance.filter((item) => !item.covered)
         if (missing.length > 0) {
           fail(
@@ -579,7 +651,7 @@ export function createTools(
           '你是独立复核者（reviewer）。只读：不要修改任何文件，不要调用除 mission_verdict 之外的任何工具。',
           `任务 ${open.id} 目标：「${open.goal}」`,
           `验收标准：\n${snapshot.acceptance.map((item) => `${item.id}. [${item.covered ? '有新鲜实测证据' : '未覆盖'}] ${item.text}`).join('\n')}`,
-          `证据：\n${snapshot.evidence.map((item) => `- ${item.id} ${item.kind} ${item.ref}${item.tip === null ? '' : ` @${item.tip}`}${item.stale ? ' [stale]' : ''}${item.self ? ' [自述，非实测]' : ''}`).join('\n') || '（无）'}`,
+          `证据：\n${snapshot.evidence.map((item) => `- ${item.id} ${item.kind} ${item.ref}${item.tip === null ? '' : ` @${item.tip}`}${item.stale ? ' [stale]' : ''}${item.unverifiable ? ' [不可验证，不算覆盖]' : ''}${item.self ? ' [自述，非实测]' : ''}`).join('\n') || '（无）'}`,
           '对照目标与验收标准判断证据是否足以支持「已交付」，然后只调用一次 mission_verdict：verdict=pass 或 object；basis 必须逐字引用目标中的原话；object 时必须给 reason（哪条验收/证据不足）与 fix（最小补充动作）。',
         ].join('\n')
         const started = await options.startReview({
@@ -591,6 +663,11 @@ export function createTools(
         if (started === null || typeof started.reviewerSessionId !== 'string' || started.reviewerSessionId === '') {
           fail('REVIEW_UNAVAILABLE', 'could not start a reviewer subagent', 'check the subagents service and provider, or run without the review requirement')
         }
+        // A successfully started round supersedes the previous reviewer: clear the old
+        // mapping before writing the new one, under the same coordinator lock, so a
+        // late verdict from the old reviewer can never land on the new round. If
+        // starting the new reviewer fails, the previous mapping stays usable.
+        if (open.review !== null) await clearReviewRequest(store, open.review.reviewerSessionId)
         await writeReviewRequest(store, started.reviewerSessionId, {
           coordinatorSessionId: sessionId,
           missionId: open.id,
@@ -604,7 +681,7 @@ export function createTools(
           digest,
         })
         const next = await readStates(sessionId)
-        return encodeSnapshot(snapshotOf(next, currentHead, now().toISOString()))
+        return encodeSnapshot(snapshotOf(next, currentHead, now().toISOString(), policy()))
       })
     },
   }
@@ -612,7 +689,7 @@ export function createTools(
   const verdict: MissionTool = {
     name: 'mission_verdict',
     description:
-      'Record the reviewer verdict for a mission whose review this session was asked to perform. Only a session that mission_review started may call it. '
+      'Record the reviewer verdict for a mission whose review this session was asked to perform. Only the reviewer session of the current mission_review request may call it; a superseded reviewer is refused and its late verdict cannot overwrite a newer round. '
       + 'verdict is pass or object; basis must quote the goal verbatim; object requires reason and fix. Returns a small JSON acknowledgement.',
     parameters: {
       type: 'object',
@@ -658,14 +735,38 @@ export function createTools(
       }
       const coordinator = request.coordinatorSessionId
       return withLock(store.fileFor(coordinator), async () => {
+        // Re-read the mapping inside the lock: a newer mission_review clears this
+        // session's mapping, so a superseded reviewer can never record a verdict.
+        const live = await readReviewRequest(store, reviewerSessionId)
+        if (
+          live === null
+          || live.coordinatorSessionId !== request.coordinatorSessionId
+          || live.missionId !== request.missionId
+        ) {
+          fail('NO_REVIEW_REQUEST', 'this review request was superseded or cleared', 'the coordinator must call mission_review again; only the current reviewer may record a verdict')
+        }
         const states = (await store.read(coordinator)).events
         const all = replayAll(states)
-        const target = all.find((state) => state.id === request.missionId)
+        const target = all.find((state) => state.id === live.missionId)
         if (target === undefined) fail('NO_MISSION', 'the reviewed mission no longer exists', 'ask the coordinator to start a new mission')
         if (target.closed) fail('MISSION_CLOSED', 'the reviewed mission is already closed', 'nothing to record')
-        const snapshot = snapshotOf(all, await head(exec), now().toISOString())
+        // Bind the verdict to the active review request: the journal must still name
+        // this reviewer, and the digest it was asked to judge must be the current one.
+        if (target.review === null || target.review.reviewerSessionId !== reviewerSessionId) {
+          await clearReviewRequest(store, reviewerSessionId)
+          fail(
+            'NO_REVIEW_REQUEST',
+            target.review === null ? 'the mission has no active review request' : 'the active review request names a different reviewer',
+            'the coordinator must call mission_review again; only its current reviewer may record a verdict',
+          )
+        }
+        if (target.review.digest !== live.digest) {
+          await clearReviewRequest(store, reviewerSessionId)
+          fail('REVIEW_STALE', 'the review request no longer matches the active card digest', 'the coordinator must call mission_review again')
+        }
+        const snapshot = snapshotOf(all, await head(exec), now().toISOString(), policy())
         const digest = digestOf(snapshot)
-        if (digest !== request.digest) {
+        if (digest !== live.digest) {
           await clearReviewRequest(store, reviewerSessionId)
           fail('REVIEW_STALE', 'the card changed after this review was requested', 'the coordinator must call mission_review again')
         }
@@ -728,7 +829,7 @@ export function createTools(
       if (open.acceptance.length === 0) fail('NO_ACCEPTANCE', 'the open mission has no acceptance criteria', 'close it as abandoned or reopen a mission')
 
       const currentHead = await head(exec)
-      const snapshot = snapshotOf(states, currentHead, now().toISOString())
+      const snapshot = snapshotOf(states, currentHead, now().toISOString(), policy())
       let acceptedBy: 'user' | 'auto' | undefined
       if (outcome === 'delivered') {
         const missing = snapshot.acceptance.filter((item) => !item.covered)
@@ -777,7 +878,7 @@ export function createTools(
           if (!answer.approved) {
             fail('ACCEPTANCE_REJECTED', 'the user did not accept the delivery', 'add what is missing, or close with outcome partial/abandoned and a summary')
           }
-          const after = snapshotOf(await readStates(sessionId), await head(exec), now().toISOString())
+          const after = snapshotOf(await readStates(sessionId), await head(exec), now().toISOString(), policy())
           if (digestOf(after) !== digest) {
             fail('STATE_CHANGED', 'the card changed while waiting for the user', 'call mission_status and retry mission_close')
           }
@@ -792,8 +893,11 @@ export function createTools(
         ...summary === null ? {} : { summary },
         ...acceptedBy === undefined ? {} : { acceptedBy },
       })
+      // No reviewer may record a verdict for a mission that is already closed; drop
+      // the pending mapping instead of leaving it to fail later with MISSION_CLOSED.
+      if (open.review !== null) await clearReviewRequest(store, open.review.reviewerSessionId).catch(() => undefined)
       const next = await readStates(sessionId)
-      const finalSnapshot = snapshotOf(next, currentHead, now().toISOString())
+      const finalSnapshot = snapshotOf(next, currentHead, now().toISOString(), policy())
       try {
         const cwd = await (options.cwd?.(exec) ?? Promise.resolve(null)).catch(() => null)
         await writeCard(store, {

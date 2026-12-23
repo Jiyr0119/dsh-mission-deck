@@ -15,8 +15,10 @@
 import { createHash } from 'node:crypto'
 import type { JournalEvent } from './store'
 import {
+  DEFAULT_CLOSE_POLICY,
   SCHEMA_VERSION,
   type AcceptanceView,
+  type ClosePolicy,
   type EvidenceKind,
   type EvidenceView,
   type MissionOutcome,
@@ -73,7 +75,7 @@ export interface MissionState {
   /** Pending or recorded review request. */
   readonly review: { readonly reviewerSessionId: string; readonly digest: string; readonly requestedAt: string } | null
   /** Latest reviewer verdict. */
-  readonly verdict: { readonly status: 'pass' | 'object'; readonly basis: string; readonly reason: string | null; readonly fix: string | null; readonly at: string; readonly digest: string } | null
+  readonly verdict: { readonly status: 'pass' | 'object'; readonly basis: string; readonly reason: string | null; readonly fix: string | null; readonly at: string; readonly digest: string; readonly reviewerSessionId?: string } | null
 }
 
 /**
@@ -158,7 +160,7 @@ interface MissionBuilder {
   acceptedBy: 'user' | 'auto' | null
   resumedFrom: string | null
   review: { reviewerSessionId: string; digest: string; requestedAt: string } | null
-  verdict: { status: 'pass' | 'object'; basis: string; reason: string | null; fix: string | null; at: string; digest: string } | null
+  verdict: { status: 'pass' | 'object'; basis: string; reason: string | null; fix: string | null; at: string; digest: string; reviewerSessionId?: string } | null
 }
 
 /**
@@ -276,6 +278,9 @@ export function replayAll(events: readonly JournalEvent[]): MissionState[] {
       if (target.closed) continue
       if (typeof event.reviewerSessionId !== 'string' || typeof event.digest !== 'string') continue
       target.review = { reviewerSessionId: event.reviewerSessionId, digest: event.digest, requestedAt: event.at }
+      // A new round supersedes the previous verdict: until the new reviewer answers,
+      // the card must show "requested", not the stale pass/objection from before.
+      target.verdict = null
       target.updatedAt = event.at
       continue
     }
@@ -284,6 +289,13 @@ export function replayAll(events: readonly JournalEvent[]): MissionState[] {
       if (target.closed) continue
       const status = event.verdict === 'pass' || event.verdict === 'object' ? event.verdict : null
       if (status === null || typeof event.basis !== 'string' || typeof event.digest !== 'string') continue
+      // A verdict binds to the review request it answers. A superseded reviewer's
+      // late verdict (a newer request is recorded, or the journal was rewritten)
+      // carries the wrong reviewer id or digest and is ignored instead of
+      // overwriting the current round's result.
+      if (target.review === null) continue
+      if (typeof event.reviewerSessionId !== 'string' || event.reviewerSessionId !== target.review.reviewerSessionId) continue
+      if (event.digest !== target.review.digest) continue
       target.verdict = {
         status,
         basis: event.basis,
@@ -291,6 +303,7 @@ export function replayAll(events: readonly JournalEvent[]): MissionState[] {
         fix: typeof event.fix === 'string' && event.fix.trim() !== '' ? event.fix.trim() : null,
         at: event.at,
         digest: event.digest,
+        reviewerSessionId: event.reviewerSessionId,
       }
       target.updatedAt = event.at
       continue
@@ -323,6 +336,34 @@ export function replay(events: readonly JournalEvent[]): MissionState | null {
   return all.length === 0 ? null : all[all.length - 1]!
 }
 
+/** How one evidence record stands against the current HEAD. */
+interface EvidenceFlags {
+  /** True for `note`: a self-report, not a measured result. */
+  readonly self: boolean
+  /** True when a sha-like tip no longer matches the known HEAD. */
+  readonly stale: boolean
+  /** True for measured records that cannot be bound to a known HEAD. */
+  readonly unverifiable: boolean
+}
+
+/**
+ * Classify one evidence record against the current HEAD.
+ *
+ * A measured record is unverifiable when its tip is missing, is not a sha, or HEAD
+ * itself is unknown (non-git directory). Such a record never covers a criterion.
+ * @param record - journal evidence record.
+ * @param head - current HEAD sha, or null.
+ * @returns the flags shown on the card.
+ */
+function flagsOf(record: EvidenceRecord, head: string | null): EvidenceFlags {
+  const self = record.kind === 'note'
+  return {
+    self,
+    stale: !self && isStale(record.tip, head),
+    unverifiable: !self && (head === null || record.tip === null || !SHA.test(record.tip)),
+  }
+}
+
 /**
  * Project one mission's state into its card fields.
  * @param state - replayed mission state.
@@ -336,34 +377,43 @@ function cardFields(state: MissionState, head: string | null): {
   status: MissionSnapshot['status']
   counts: MissionSnapshot['counts']
 } {
-  const evidence: EvidenceView[] = state.evidence.map((record) => ({
-    id: record.id,
-    kind: record.kind,
-    ref: record.ref,
-    tip: record.tip,
-    note: record.note,
-    self: record.kind === 'note',
-    stale: isStale(record.tip, head),
-    at: record.at,
-  }))
+  const evidence: EvidenceView[] = state.evidence.map((record) => {
+    const flags = flagsOf(record, head)
+    return {
+      id: record.id,
+      kind: record.kind,
+      ref: record.ref,
+      tip: record.tip,
+      note: record.note,
+      self: flags.self,
+      stale: flags.stale,
+      unverifiable: flags.unverifiable,
+      at: record.at,
+    }
+  })
 
   const acceptance: AcceptanceView[] = state.acceptance.map((text, index) => {
     const id = index + 1
     const claims = state.evidence.filter((record) => record.acceptance.includes(id))
-    const measuredClaims = claims.filter((record) => record.kind !== 'note')
-    const fresh = measuredClaims.filter((record) => !isStale(record.tip, head))
-    const covered = fresh.length > 0
+    const flags = claims.map((record) => flagsOf(record, head))
+    const measured = flags.filter((item) => !item.self)
+    // Covered means: a measured record whose sha-like tip is bound to the known
+    // current HEAD. A stale or unverifiable record never counts.
+    const covered = measured.some((item) => !item.stale && !item.unverifiable)
     return {
       id,
       text,
       covered,
       evidence: claims.map((record) => record.kind === 'note' ? '自述' : record.ref),
-      selfOnly: !covered && measuredClaims.length === 0 && claims.length > 0,
-      expired: !covered && measuredClaims.length > 0 && fresh.length === 0,
+      selfOnly: !covered && measured.length === 0 && flags.some((item) => item.self),
+      expired: !covered && measured.some((item) => item.stale),
+      unverifiable: !covered && measured.some((item) => item.unverifiable),
     }
   })
 
-  const measured = evidence.filter((record) => !record.self && !record.stale)
+  // "Measured" on the card means fresh, verifiable measured evidence: stale and
+  // unverifiable rows are counted separately so the four counts add up to the total.
+  const measured = evidence.filter((record) => !record.self && !record.stale && !record.unverifiable)
   const status: MissionSnapshot['status'] = acceptance.every((item) => item.covered) ? 'delivered' : 'active'
 
   return {
@@ -376,6 +426,7 @@ function cardFields(state: MissionState, head: string | null): {
       measured: measured.length,
       self: evidence.filter((record) => record.self).length,
       stale: evidence.filter((record) => record.stale).length,
+      unverifiable: evidence.filter((record) => record.unverifiable).length,
     },
   }
 }
@@ -408,9 +459,15 @@ function summaryOf(state: MissionState, head: string | null): MissionSummary {
  * @param states - replayed missions, oldest first.
  * @param head - current HEAD sha, or null.
  * @param now - ISO-8601 timestamp used when state has no activity yet.
+ * @param policy - close gates in effect; defaults to no gates (`DEFAULT_CLOSE_POLICY`).
  * @returns the snapshot both the tool result and the card render.
  */
-export function snapshotOf(states: readonly MissionState[], head: string | null, now: string): MissionSnapshot {
+export function snapshotOf(
+  states: readonly MissionState[],
+  head: string | null,
+  now: string,
+  policy: ClosePolicy = DEFAULT_CLOSE_POLICY,
+): MissionSnapshot {
   if (states.length === 0) {
     // Callers check emptiness first; this branch exists so the function is total.
     return {
@@ -433,7 +490,7 @@ export function snapshotOf(states: readonly MissionState[], head: string | null,
       acceptedBy: null,
       resumedFrom: null,
       review: null,
-      counts: { evidence: 0, measured: 0, self: 0, stale: 0 },
+      counts: { evidence: 0, measured: 0, self: 0, stale: 0, unverifiable: 0 },
     }
   }
   const active = [...states].reverse().find((state) => !state.closed)
@@ -442,6 +499,16 @@ export function snapshotOf(states: readonly MissionState[], head: string | null,
   const history = states
     .filter((state) => state.closed && state.id !== chosen.id)
     .map((state) => summaryOf(state, head))
+  const digest = digestOfFields(fields.acceptance, fields.evidence)
+  const allCovered = fields.acceptance.length > 0 && fields.acceptance.every((item) => item.covered)
+  // Mirrors the checks mission_close(delivered) performs, so the card never claims a
+  // delivery is ready when a configured gate would refuse it. Acceptance by the user
+  // always needs the interactive prompt, so it is never "closeable" on the card.
+  const canClose = !chosen.closed
+    && allCovered
+    && (policy.gate !== 'user' || chosen.plan?.status === 'approved')
+    && (policy.review !== 'required' || (chosen.verdict !== null && chosen.verdict.status === 'pass' && chosen.verdict.digest === digest))
+    && policy.acceptance !== 'user'
 
   return {
     v: SCHEMA_VERSION,
@@ -456,16 +523,15 @@ export function snapshotOf(states: readonly MissionState[], head: string | null,
     acceptance: fields.acceptance,
     evidence: fields.evidence,
     history,
-    canClose: !chosen.closed && fields.acceptance.length > 0 && fields.acceptance.every((item) => item.covered),
+    canClose,
     uncovered: fields.acceptance.filter((item) => !item.covered).map((item) => item.id),
     resumedFrom: chosen.resumedFrom,
     review: ((): MissionSnapshot['review'] => {
-      const digest = digestOfFields(fields.acceptance, fields.evidence)
       if (chosen.verdict !== null) {
         return {
           status: chosen.verdict.status === 'pass' ? 'passed' : 'objected',
           fresh: chosen.verdict.digest === digest,
-          reviewer: chosen.review?.reviewerSessionId ?? null,
+          reviewer: chosen.verdict.reviewerSessionId ?? chosen.review?.reviewerSessionId ?? null,
           at: chosen.verdict.at,
           reason: chosen.verdict.reason,
           fix: chosen.verdict.fix,

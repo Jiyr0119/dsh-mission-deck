@@ -15,7 +15,7 @@
  */
 import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
-import { ACCEPTANCE_MAX } from './shared'
+import { ACCEPTANCE_MAX, type ClosePolicy } from './shared'
 import { MissionStore, defaultJournalDir } from './host/store'
 import { createTools, type AcceptanceAnswer, type AcceptanceQuestion, type MissionTool, type ReviewStartRequest } from './host/tools'
 import { createDeckCommand } from './host/command'
@@ -32,7 +32,8 @@ import { defaultSwarmStateDir, readContextBudget } from './host/adapters'
  */
 const USAGE_NUDGE = [
   '任务舱：多步骤交付任务先调 mission_start 冻结验收；需要计划时调 mission_plan（gate: user 时要等用户 /deck approve）；',
-  '每完成可验证的一步调 mission_evidence（test/file/commit 为实测，note 不算；带 tip 用当前提交 sha）；',
+  '每完成可验证的一步调 mission_evidence（test/file/commit/review 为实测，note 不算；Git 仓库自动绑定 HEAD，无指纹不算覆盖，HEAD 变了证据标 stale）；',
+  '需要复核时调 mission_review（review: required 时交付必须有新鲜 pass 裁决）；',
   '声称完成前调 mission_status；收尾调 mission_close，delivered 需全部验收有新鲜实测证据（acceptance: user 时还要用户确认），否则用 partial/abandoned 并在 summary 说明。',
 ].join('')
 
@@ -62,6 +63,19 @@ export const Config = z.object({
   reviewProvider: z.string().default('spawn').volatile(),
 })
 
+/**
+ * Read the close gates from the live config.
+ * @param config - resolved settings.
+ * @returns a getter for the current close policy (`gate` / `acceptance` / `review`).
+ */
+function closePolicyOf(config: MissionDeckConfig): () => ClosePolicy {
+  return () => ({
+    gate: String(readField(config.gate, 'off')).trim().toLowerCase() === 'user' ? 'user' : 'off',
+    acceptance: String(readField(config.acceptance, 'auto')).trim().toLowerCase() === 'user' ? 'user' : 'auto',
+    review: String(readField(config.review, 'off')).trim().toLowerCase() === 'required' ? 'required' : 'off',
+  })
+}
+
 /** Option labels of the human acceptance question; only the exact accept label records. */
 const ACCEPT_LABEL = '接受交付 · Accept delivery'
 const REJECT_LABEL = '暂不接受 · Keep open'
@@ -84,7 +98,6 @@ function reviewerStarter(ctx: Context, provider: () => string): (request: Review
       const activation = await subagents.startActivation({
         provider: provider(),
         label: `mission-review-${request.missionId}`,
-        name: 'mission-reviewer',
         parent: request.agent,
         delivery: 'parent',
         signal: request.signal ?? new AbortController().signal,
@@ -162,6 +175,7 @@ export default {
     // testing `typeof` (a getter object is not a string and would silently fall back).
     const configured = readField(config.dataDir, '').trim()
     const store = new MissionStore(configured === '' ? defaultJournalDir() : configured)
+    const closePolicy = closePolicyOf(config)
 
     // A session works in its own directory, not the Host process's: read it through
     // the platform's workingDirectory service. `ensure` validates and repairs the
@@ -200,7 +214,7 @@ export default {
     // sessionId parameter. A duplicate mount (second copy of this bundle) throws on
     // the namespace; the tools and command below still register.
     try {
-      new MissionDeckService(ctx, store, { cwdOf: cwdOfSession, contextOf, swarmStateDir: defaultSwarmStateDir() })
+      new MissionDeckService(ctx, store, { cwdOf: cwdOfSession, contextOf, swarmStateDir: defaultSwarmStateDir(), policy: closePolicy })
     } catch (error) {
       console.error('[mission-deck] Remote service unavailable; the sidebar panel will show a retry line:', error)
     }
@@ -237,7 +251,7 @@ export default {
     try {
       ctx.inject(['commands'], (scope) => {
         const commands = scope as unknown as { commands: { register(definition: unknown): () => void } }
-        const dispose = commands.commands.register(createDeckCommand(store))
+        const dispose = commands.commands.register(createDeckCommand(store, { cwdOf: cwdOfSession, policy: closePolicy }))
         ;(ctx as unknown as { effect(fn: () => void): void }).effect(() => () => {
           try {
             dispose()

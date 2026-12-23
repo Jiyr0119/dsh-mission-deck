@@ -51,6 +51,8 @@ export interface AcceptanceView {
     readonly selfOnly: boolean;
     /** True when measured evidence exists but every piece of it is stale. */
     readonly expired: boolean;
+    /** True when measured evidence exists but lacks a verifiable fingerprint (or HEAD is unknown). */
+    readonly unverifiable: boolean;
 }
 /** One evidence record as it appears on the card. */
 export interface EvidenceView {
@@ -68,6 +70,8 @@ export interface EvidenceView {
     readonly self: boolean;
     /** True when `tip` no longer matches the current HEAD. */
     readonly stale: boolean;
+    /** True for measured kinds with no verifiable commit tip (or unknown HEAD); never covers. */
+    readonly unverifiable: boolean;
     /** ISO-8601 time the record was written. */
     readonly at: string;
 }
@@ -151,7 +155,11 @@ export interface MissionSnapshot {
     readonly evidence: readonly EvidenceView[];
     /** Closed missions before this one, oldest first. */
     readonly history: readonly MissionSummary[];
-    /** True when `mission_close(delivered)` would be accepted right now. */
+    /**
+     * True when `mission_close(delivered)` would succeed without further human action:
+     * coverage is complete and every configured gate is satisfied. With `acceptance:
+     * user` this is always false because the user still has to confirm at close time.
+     */
     readonly canClose: boolean;
     /** Acceptance ids still lacking fresh measured evidence. */
     readonly uncovered: readonly number[];
@@ -169,8 +177,20 @@ export interface MissionSnapshot {
         readonly measured: number;
         readonly self: number;
         readonly stale: number;
+        readonly unverifiable: number;
     };
 }
+/** Close gates in effect when a snapshot is rendered. */
+export interface ClosePolicy {
+    /** `user` requires an approved plan (gate: user). */
+    readonly gate: 'off' | 'user';
+    /** `user` asks the user to accept a delivered close (acceptance: user). */
+    readonly acceptance: 'auto' | 'user';
+    /** `required` requires a fresh pass verdict for delivered (review: required). */
+    readonly review: 'off' | 'required';
+}
+/** Default policy: no plan gate, automatic acceptance, no reviewer requirement. */
+export declare const DEFAULT_CLOSE_POLICY: ClosePolicy;
 /**
  * Allocate a mission id.
  * @param at - millisecond clock used in the readable prefix.

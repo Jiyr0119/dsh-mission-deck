@@ -2,11 +2,11 @@
  * The input-dock mission strip (v0.7).
  *
  * Registered in `conversation.input.dock` — full-width entries above the composer card,
- * the same place dsh-service-console puts its background-services bar. Shown whenever the
- * current conversation has a mission: status, goal, coverage, and a button that opens the
- * full card in the right sidebar. When a mission first appears for the session, the
- * deck tab opens once by itself (the user asked for the card to be visible by default
- * while working); the strip stays as the always-available entry.
+ * the same place dsh-service-console puts its background-services bar. Shown only while
+ * the current conversation has an open mission: status, goal, coverage, and a button
+ * that opens the full card in the right sidebar. The strip never opens the sidebar tab
+ * by itself; the user clicks the button when they want the detail (v0.7 removed the
+ * auto-open that used to steal focus on the first mission).
  *
  * @module @jiyr0119/dsh-mission-deck/client/dock
  */
@@ -41,58 +41,35 @@ const COLORS = {
 } as const
 
 /**
- * Render the one-line mission strip, or nothing when the conversation has no mission.
- * @param props - session id, translate seat, Host read and open action.
+ * Whether the strip should be shown for a snapshot.
+ *
+ * Only an in-progress mission gets the strip. No mission, an empty snapshot, or a
+ * closed mission hides it — including when a read falls back to the most recently
+ * closed mission. A delivered-but-not-yet-closed mission still shows as "ready to close".
+ * @param snapshot - current snapshot, or null before the first read.
+ * @returns true when the strip belongs on screen.
+ */
+export function dockVisible(snapshot: MissionSnapshot | null): boolean {
+  return snapshot !== null && snapshot.empty !== true && snapshot.closed !== true
+}
+
+/** Props of the pure strip view, shared by the live dock and static-markup tests. */
+export interface MissionDockViewProps {
+  /** Snapshot to render; hidden when absent, empty or closed. */
+  readonly snapshot: MissionSnapshot | null
+  /** Localized string lookup. */
+  readonly t: (key: string) => string
+  /** Opens the full card in the right sidebar. */
+  readonly onOpen?: () => void
+}
+
+/**
+ * Render the one-line mission strip, or nothing when there is no open mission.
+ * @param props - snapshot, translate seat and open action.
  * @returns the strip or null.
  */
-export function MissionDock(props: DockProps): JSX.Element | null {
-  const { sessionId, t } = props
-  const snapshotRef = useRef(props.snapshot)
-  snapshotRef.current = props.snapshot
-  const openRef = useRef(props.openDeck)
-  openRef.current = props.openDeck
-  const alive = useRef(true)
-  const sessionRef = useRef(sessionId)
-  sessionRef.current = sessionId
-  const openedFor = useRef<string | null>(null)
-  const [snapshot, setSnapshot] = useState<MissionSnapshot | null>(null)
-
-  useEffect(() => {
-    alive.current = true
-    setSnapshot(null)
-    if (typeof sessionId !== 'string' || sessionId === '') {
-      return () => { alive.current = false }
-    }
-    const load = async (): Promise<void> => {
-      const outcome = await snapshotRef.current(sessionId)
-      if (!alive.current || sessionRef.current !== sessionId) return
-      if (outcome.ok) setSnapshot(outcome.snapshot)
-    }
-    void load()
-    const timer = setInterval(() => {
-      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
-      void load()
-    }, POLL_MS)
-    return () => {
-      alive.current = false
-      clearInterval(timer)
-    }
-  }, [sessionId])
-
-  // Open the deck tab by itself the first time a mission appears in this conversation.
-  useEffect(() => {
-    if (snapshot === null || snapshot.empty === true) return
-    if (typeof sessionId !== 'string' || sessionId === '') return
-    if (openedFor.current === sessionId) return
-    openedFor.current = sessionId
-    try {
-      openRef.current?.()
-    } catch {
-      /* the sidebar may not be mounted in this shell */
-    }
-  }, [snapshot, sessionId])
-
-  if (snapshot === null || snapshot.empty === true) return null
+export function MissionDockView({ snapshot, t, onOpen }: MissionDockViewProps): JSX.Element | null {
+  if (snapshot === null || !dockVisible(snapshot)) return null
 
   const covered = snapshot.acceptance.filter((item) => item.covered).length
   const statusKey = snapshot.closed
@@ -130,11 +107,53 @@ export function MissionDock(props: DockProps): JSX.Element | null {
       </span>
       <button
         type="button"
-        onClick={() => { try { openRef.current?.() } catch { /* ignore */ } }}
+        onClick={() => { try { onOpen?.() } catch { /* the sidebar may not be mounted in this shell */ } }}
         style={{ flex: 'none', fontSize: 11, color: COLORS.muted, background: 'transparent', border: `1px solid ${COLORS.line}`, borderRadius: 7, padding: '4px 9px', minHeight: 24, cursor: 'pointer' }}
       >
         {t('dock.open')}
       </button>
     </div>
   )
+}
+
+/**
+ * Render the live mission strip: poll the Host and hand the snapshot to the view.
+ * The strip never opens the sidebar on its own; only the button does.
+ * @param props - session id, translate seat, Host read and open action.
+ * @returns the strip or null while there is no open mission.
+ */
+export function MissionDock(props: DockProps): JSX.Element | null {
+  const { sessionId, t } = props
+  const snapshotRef = useRef(props.snapshot)
+  snapshotRef.current = props.snapshot
+  const openRef = useRef(props.openDeck)
+  openRef.current = props.openDeck
+  const alive = useRef(true)
+  const sessionRef = useRef(sessionId)
+  sessionRef.current = sessionId
+  const [snapshot, setSnapshot] = useState<MissionSnapshot | null>(null)
+
+  useEffect(() => {
+    alive.current = true
+    setSnapshot(null)
+    if (typeof sessionId !== 'string' || sessionId === '') {
+      return () => { alive.current = false }
+    }
+    const load = async (): Promise<void> => {
+      const outcome = await snapshotRef.current(sessionId)
+      if (!alive.current || sessionRef.current !== sessionId) return
+      if (outcome.ok) setSnapshot(outcome.snapshot)
+    }
+    void load()
+    const timer = setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
+      void load()
+    }, POLL_MS)
+    return () => {
+      alive.current = false
+      clearInterval(timer)
+    }
+  }, [sessionId])
+
+  return <MissionDockView snapshot={snapshot} t={t} onOpen={() => openRef.current?.()} />
 }

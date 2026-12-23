@@ -1,5 +1,5 @@
 import type { JournalEvent } from './store';
-import { type EvidenceKind, type MissionOutcome, type MissionSnapshot } from '../shared';
+import { type ClosePolicy, type EvidenceKind, type MissionOutcome, type MissionSnapshot } from '../shared';
 /** One evidence record recovered from the journal. */
 export interface EvidenceRecord {
     /** Stable id. */
@@ -59,6 +59,7 @@ export interface MissionState {
         readonly fix: string | null;
         readonly at: string;
         readonly digest: string;
+        readonly reviewerSessionId?: string;
     } | null;
 }
 /**
@@ -128,6 +129,7 @@ export declare function replay(events: readonly JournalEvent[]): MissionState | 
  * @param states - replayed missions, oldest first.
  * @param head - current HEAD sha, or null.
  * @param now - ISO-8601 timestamp used when state has no activity yet.
+ * @param policy - close gates in effect; defaults to no gates (`DEFAULT_CLOSE_POLICY`).
  * @returns the snapshot both the tool result and the card render.
  */
-export declare function snapshotOf(states: readonly MissionState[], head: string | null, now: string): MissionSnapshot;
+export declare function snapshotOf(states: readonly MissionState[], head: string | null, now: string, policy?: ClosePolicy): MissionSnapshot;

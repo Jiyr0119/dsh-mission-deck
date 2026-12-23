@@ -39,6 +39,25 @@ ctx.provide('systemPrompt', {
     return () => sections.delete(definition.name)
   },
 })
+let reviewerSeq = 0
+const usedReviewerNames = new Set()
+ctx.provide('subagents', {
+  async startActivation(spec) {
+    // DSH child names must be unique within one parent conversation. A fixed name
+    // would make the second review round fail; the plugin must let the runtime pick.
+    const name = spec?.name
+    if (typeof name === 'string' && name !== '') {
+      if (usedReviewerNames.has(name)) {
+        const error = new Error('duplicate agent name')
+        error.code = 'DUPLICATE_AGENT_NAME'
+        throw error
+      }
+      usedReviewerNames.add(name)
+    }
+    reviewerSeq += 1
+    return { childId: `smoke-reviewer-${reviewerSeq}` }
+  },
+})
 
 plugin.apply(ctx, Config({ dataDir: dir, maxAcceptance: 12 }))
 // ctx.inject callbacks run asynchronously once the provided services are visible
@@ -94,6 +113,38 @@ assert.equal(selfReport.snapshot.acceptance[1].selfOnly, true)
 await assert.rejects(() => call('mission_close', { outcome: 'delivered' }), /acceptance 2/u)
 
 await call('mission_evidence', { kind: 'file', ref: 'README.md', acceptance: [2] })
+
+// two review rounds: the first reviewer objects, a second reviewer passes, and the
+// superseded reviewer can no longer record a verdict
+const reviewed = await call('mission_review')
+assert.equal(reviewed.snapshot.review.status, 'requested')
+assert.equal(reviewed.snapshot.review.reviewer, 'smoke-reviewer-1')
+const objectionText = await tools.get('mission_verdict').execute(
+  { verdict: 'object', basis: '把搜索延迟降到 200ms 内', reason: 'smoke objection', fix: 'smoke fix' },
+  { agent: { id: 'smoke-reviewer-1' } },
+)
+assert.equal(JSON.parse(objectionText).verdict, 'object')
+const afterObjection = await call('mission_status')
+assert.equal(afterObjection.snapshot.review.status, 'objected')
+const secondReview = await call('mission_review')
+assert.equal(secondReview.snapshot.review.status, 'requested')
+assert.equal(secondReview.snapshot.review.reviewer, 'smoke-reviewer-2')
+await assert.rejects(
+  () => tools.get('mission_verdict').execute(
+    { verdict: 'pass', basis: '把搜索延迟降到 200ms 内' },
+    { agent: { id: 'smoke-reviewer-1' } },
+  ),
+  /NO_REVIEW_REQUEST/u,
+)
+const verdictText = await tools.get('mission_verdict').execute(
+  { verdict: 'pass', basis: '把搜索延迟降到 200ms 内' },
+  { agent: { id: 'smoke-reviewer-2' } },
+)
+assert.equal(JSON.parse(verdictText).ok, true)
+const afterReview = await call('mission_status')
+assert.equal(afterReview.snapshot.review.status, 'passed')
+assert.equal(afterReview.snapshot.review.fresh, true)
+
 const closed = await call('mission_close', { outcome: 'delivered', summary: '验收全绿' })
 assert.equal(closed.snapshot.closed, true)
 assert.equal(closed.snapshot.outcome, 'delivered')
@@ -147,4 +198,4 @@ assert.equal(typeof team.readAt, 'string')
 for (const key of ['swarm', 'tower', 'context']) assert.ok(key in team)
 
 await rm(dir, { recursive: true, force: true })
-console.log('smoke ok: 7 tools + /deck (approve/reject/cards/resume) + archive + review mapping + snapshot/team services verified')
+console.log('smoke ok: 7 tools + /deck (status/list/export/cards/resume) + archive + review verdict + snapshot/team services verified')

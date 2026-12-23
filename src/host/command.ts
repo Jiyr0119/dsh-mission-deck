@@ -8,12 +8,23 @@
  * The command deliberately cannot start a mission: starting is a tool call so the model
  * and the card stay on the same record.
  *
+ * Working directory: every subcommand resolves the calling session's own directory
+ * (`options.cwdOf(sessionId)`, falling back to `process.cwd()` only when the platform
+ * cannot name one) and reads HEAD there. Stale detection therefore judges evidence
+ * against the repository the session works in, never the Host process's directory.
+ *
+ * Concurrency: the journal is shared with the mission tools, so every subcommand runs
+ * under the same in-process lock (`withLock(store.fileFor(sessionId))`). In particular
+ * `approve`/`reject` hold it across read → replay → append, so a plan decision cannot
+ * interleave with a concurrent `mission_plan` resubmission or a second `/deck approve`.
+ *
  * @module @jiyr0119/dsh-mission-deck/host/command
  */
-import { formatCard, formatMarkdown, newMissionId, outcomeLabel } from '../shared'
+import { formatCard, formatMarkdown, newMissionId, outcomeLabel, type ClosePolicy } from '../shared'
 import { replayAll, snapshotOf, type MissionState } from './mission'
 import { headOf } from './tools'
 import { findCard, readCards } from './archive'
+import { withLock } from './lock'
 import type { MissionStore } from './store'
 
 /** The two outcomes a command handler may return. */
@@ -28,6 +39,16 @@ export interface DeckCommand {
   readonly description: string
   readonly input: { readonly hint: string }
   handler(invocation: { readonly agent?: { readonly id?: string }, readonly rawInput: string }): Promise<CommandResult>
+}
+
+/** Injectable seams used by the Host wiring and by tests. */
+export interface DeckCommandOptions {
+  /** Working directory of the calling session; null falls back to `process.cwd()`. */
+  readonly cwdOf?: (sessionId: string) => string | null
+  /** Read the current HEAD of a working directory; defaults to git in that directory. */
+  readonly head?: (cwd: string) => Promise<string | null>
+  /** Close gates in effect when a snapshot is rendered; omitted keeps the default policy. */
+  readonly policy?: () => ClosePolicy
 }
 
 /** One-line usage text. */
@@ -73,9 +94,10 @@ function openOf(states: readonly MissionState[]): MissionState | undefined {
 /**
  * Build the `/deck` command.
  * @param store - journal the command reads (and, for approve/reject, appends to).
+ * @param options - session-directory, HEAD and close-policy seams; every field is optional.
  * @returns the command definition.
  */
-export function createDeckCommand(store: MissionStore): DeckCommand {
+export function createDeckCommand(store: MissionStore, options: DeckCommandOptions = {}): DeckCommand {
   return {
     name: 'deck',
     description: 'Show this conversation\'s mission card; approve or reject a pending plan',
@@ -88,124 +110,136 @@ export function createDeckCommand(store: MissionStore): DeckCommand {
       const request = invocation.rawInput.trim()
       if (request === '' || request === 'help') return { kind: 'success', text: USAGE }
 
-      if (request === 'status' || request === 'export' || request === 'list') {
-        const { events } = await store.read(sessionId)
-        const states = replayAll(events)
-        if (states.length === 0) return { kind: 'success', text: '这个会话还没有任务。' }
-        const head = await headOf()
-        const snapshot = snapshotOf(states, head, new Date().toISOString())
-        if (request === 'export') return { kind: 'success', text: formatMarkdown(snapshot) }
-        if (request === 'list') return { kind: 'success', text: formatList(states, head) }
-        return { kind: 'success', text: formatCard(snapshot) }
-      }
+      // One lock per session journal for the whole subcommand. The tools lock the same
+      // key, so approve/reject keep read → replay → append atomic with respect to any
+      // concurrent mission_plan/mission_status write.
+      return withLock(store.fileFor(sessionId), async (): Promise<CommandResult> => {
+        // The calling session's own directory; the Host process cwd is only the fallback.
+        const cwd = options.cwdOf?.(sessionId) ?? process.cwd()
+        const headAt = (): Promise<string | null> => (options.head ?? headOf)(cwd)
+        const policy = (): ClosePolicy | undefined => options.policy?.()
 
-      if (request === 'cards') {
-        const cards = await readCards(store)
-        if (cards.length === 0) return { kind: 'success', text: '还没有归档的任务卡。任务关闭后会自动归档到 cards/index.json。' }
-        const lines = ['已归档的任务卡（新 → 旧）：']
-        for (const card of cards.slice(0, 20)) {
-          const state = card.outcome === 'delivered' ? '已交付' : card.outcome === 'partial' ? '部分交付' : card.outcome === 'abandoned' ? '已放弃' : (card.outcome ?? '关闭')
-          lines.push(`  ${card.id}  ${state}  ${card.covered}/${card.total}  ${card.goal}`)
+        if (request === 'status' || request === 'export' || request === 'list') {
+          const { events } = await store.read(sessionId)
+          const states = replayAll(events)
+          if (states.length === 0) return { kind: 'success', text: '这个会话还没有任务。' }
+          const head = await headAt()
+          // `list` renders one snapshot per mission itself; status/export share one.
+          if (request === 'list') return { kind: 'success', text: formatList(states, head, policy()) }
+          const snapshot = snapshotOf(states, head, new Date().toISOString(), policy())
+          if (request === 'export') return { kind: 'success', text: formatMarkdown(snapshot) }
+          return { kind: 'success', text: formatCard(snapshot) }
         }
-        return { kind: 'success', text: lines.join('\n') }
-      }
 
-      if (request === 'resume' || request.startsWith('resume ')) {
-        const { events } = await store.read(sessionId)
-        const open = openOf(replayAll(events))
-        if (open !== undefined) {
-          return { kind: 'error', text: `当前会话还有进行中的任务 ${open.id}；先关闭它再续接。` }
+        if (request === 'cards') {
+          const cards = await readCards(store)
+          if (cards.length === 0) return { kind: 'success', text: '还没有归档的任务卡。任务关闭后会自动归档到 cards/index.json。' }
+          const lines = ['已归档的任务卡（新 → 旧）：']
+          for (const card of cards.slice(0, 20)) {
+            const state = card.outcome === 'delivered' ? '已交付' : card.outcome === 'partial' ? '部分交付' : card.outcome === 'abandoned' ? '已放弃' : (card.outcome ?? '关闭')
+            lines.push(`  ${card.id}  ${state}  ${card.covered}/${card.total}  ${card.goal}`)
+          }
+          return { kind: 'success', text: lines.join('\n') }
         }
-        const ref = request.slice('resume'.length).trim() || 'last'
-        const card = await findCard(store, ref, process.cwd())
-        if (card === null) {
-          return { kind: 'error', text: `没有找到任务卡「${ref}」。用 /deck cards 查看已归档的任务。` }
-        }
-        const id = newMissionId()
-        await store.append(sessionId, {
-          v: 1,
-          at: new Date().toISOString(),
-          kind: 'mission/started',
-          missionId: id,
-          goal: card.goal,
-          acceptance: card.acceptance,
-          resumedFrom: card.id,
-        })
-        return {
-          kind: 'success',
-          text: `已从 ${card.id} 续接为 ${id}。\n目标：${card.goal}\n验收 ${card.acceptance.length} 条已冻结；证据从零开始（旧证据不随卡迁移）。模型调用 mission_status 会看到这张新卡。`,
-        }
-      }
 
-      if (request === 'plan' || request.startsWith('plan ')) {
-        const { events } = await store.read(sessionId)
-        const open = openOf(replayAll(events))
-        if (open === undefined) return { kind: 'error', text: '没有进行中的任务。' }
-        return { kind: 'success', text: formatPlan(open) }
-      }
-
-      if (request === 'approve' || request.startsWith('approve ') || request === 'reject' || request.startsWith('reject ')) {
-        const { events } = await store.read(sessionId)
-        const states = replayAll(events)
-        const open = openOf(states)
-        if (open === undefined) return { kind: 'error', text: '没有进行中的任务。' }
-        if (open.plan === null) {
-          return { kind: 'error', text: '这个任务还没有提交计划。让模型先调用 mission_plan 提交，再用 /deck approve 批准。' }
-        }
-        const parts = request.split(/\s+/u)
-        const action = parts[0]
-        const requested = parts[1]
-        if (requested !== undefined) {
-          const planId = Number.parseInt(requested, 10)
-          if (!Number.isInteger(planId) || planId !== open.plan.planId) {
-            return { kind: 'error', text: `当前计划是 #${open.plan.planId}；用 /deck ${action} ${open.plan.planId}。` }
+        if (request === 'resume' || request.startsWith('resume ')) {
+          const { events } = await store.read(sessionId)
+          const open = openOf(replayAll(events))
+          if (open !== undefined) {
+            return { kind: 'error', text: `当前会话还有进行中的任务 ${open.id}；先关闭它再续接。` }
+          }
+          const ref = request.slice('resume'.length).trim() || 'last'
+          // `last` prefers a card archived from this same session directory.
+          const card = await findCard(store, ref, cwd)
+          if (card === null) {
+            return { kind: 'error', text: `没有找到任务卡「${ref}」。用 /deck cards 查看已归档的任务。` }
+          }
+          const id = newMissionId()
+          await store.append(sessionId, {
+            v: 1,
+            at: new Date().toISOString(),
+            kind: 'mission/started',
+            missionId: id,
+            goal: card.goal,
+            acceptance: card.acceptance,
+            resumedFrom: card.id,
+          })
+          return {
+            kind: 'success',
+            text: `已从 ${card.id} 续接为 ${id}。\n目标：${card.goal}\n验收 ${card.acceptance.length} 条已冻结；证据从零开始（旧证据不随卡迁移）。模型调用 mission_status 会看到这张新卡。`,
           }
         }
 
-        if (action === 'approve') {
-          if (open.plan.status === 'approved') return { kind: 'success', text: `计划 #${open.plan.planId} 已经批准。` }
-          if (open.plan.status === 'recorded') {
-            return { kind: 'error', text: '计划门禁未开启（gate: off），计划只作记录，无需批准。' }
+        if (request === 'plan' || request.startsWith('plan ')) {
+          const { events } = await store.read(sessionId)
+          const open = openOf(replayAll(events))
+          if (open === undefined) return { kind: 'error', text: '没有进行中的任务。' }
+          return { kind: 'success', text: formatPlan(open) }
+        }
+
+        if (request === 'approve' || request.startsWith('approve ') || request === 'reject' || request.startsWith('reject ')) {
+          const { events } = await store.read(sessionId)
+          const states = replayAll(events)
+          const open = openOf(states)
+          if (open === undefined) return { kind: 'error', text: '没有进行中的任务。' }
+          if (open.plan === null) {
+            return { kind: 'error', text: '这个任务还没有提交计划。让模型先调用 mission_plan 提交，再用 /deck approve 批准。' }
           }
-          if (open.plan.status === 'rejected') {
-            return { kind: 'error', text: `计划 #${open.plan.planId} 已被驳回，等待模型用 mission_plan 重新提交。` }
+          const parts = request.split(/\s+/u)
+          const action = parts[0]
+          const requested = parts[1]
+          if (requested !== undefined) {
+            const planId = Number.parseInt(requested, 10)
+            if (!Number.isInteger(planId) || planId !== open.plan.planId) {
+              return { kind: 'error', text: `当前计划是 #${open.plan.planId}；用 /deck ${action} ${open.plan.planId}。` }
+            }
+          }
+
+          if (action === 'approve') {
+            if (open.plan.status === 'approved') return { kind: 'success', text: `计划 #${open.plan.planId} 已经批准。` }
+            if (open.plan.status === 'recorded') {
+              return { kind: 'error', text: '计划门禁未开启（gate: off），计划只作记录，无需批准。' }
+            }
+            if (open.plan.status === 'rejected') {
+              return { kind: 'error', text: `计划 #${open.plan.planId} 已被驳回，等待模型用 mission_plan 重新提交。` }
+            }
+            await store.append(sessionId, {
+              v: 1,
+              at: new Date().toISOString(),
+              kind: 'mission/plan-approved',
+              missionId: open.id,
+              planId: open.plan.planId,
+            })
+            return { kind: 'success', text: `已批准计划 #${open.plan.planId}（${open.plan.steps.length} 步）。模型下次调用 mission_status 会看到「已批准」，可以继续记录证据。` }
+          }
+
+          if (open.plan.status !== 'pending') {
+            return { kind: 'error', text: `计划 #${open.plan.planId} 当前是「${planStatusLabel(open.plan.status)}」，只有待批准的计划才能驳回。` }
           }
           await store.append(sessionId, {
             v: 1,
             at: new Date().toISOString(),
-            kind: 'mission/plan-approved',
+            kind: 'mission/plan-rejected',
             missionId: open.id,
             planId: open.plan.planId,
           })
-          return { kind: 'success', text: `已批准计划 #${open.plan.planId}（${open.plan.steps.length} 步）。模型下次调用 mission_status 会看到「已批准」，可以继续记录证据。` }
+          return { kind: 'success', text: `已驳回计划 #${open.plan.planId}。模型可以用 mission_plan 提交下一版。` }
         }
 
-        if (open.plan.status !== 'pending') {
-          return { kind: 'error', text: `计划 #${open.plan.planId} 当前是「${planStatusLabel(open.plan.status)}」，只有待批准的计划才能驳回。` }
+        return {
+          kind: 'error',
+          text: `未知子命令：${request}。\n\n${USAGE}`,
         }
-        await store.append(sessionId, {
-          v: 1,
-          at: new Date().toISOString(),
-          kind: 'mission/plan-rejected',
-          missionId: open.id,
-          planId: open.plan.planId,
-        })
-        return { kind: 'success', text: `已驳回计划 #${open.plan.planId}。模型可以用 mission_plan 提交下一版。` }
-      }
-
-      return {
-        kind: 'error',
-        text: `未知子命令：${request}。\n\n${USAGE}`,
-      }
+      })
     },
   }
 }
 
 /** Compact one-line-per-mission list, with coverage computed against the same HEAD. */
-function formatList(states: readonly MissionState[], head: string | null): string {
+function formatList(states: readonly MissionState[], head: string | null, policy?: ClosePolicy): string {
   const lines: string[] = ['本会话的任务（旧 → 新）：']
   for (const state of states) {
-    const snapshot = snapshotOf([state], head, new Date().toISOString())
+    const snapshot = snapshotOf([state], head, new Date().toISOString(), policy)
     const covered = snapshot.acceptance.filter((item) => item.covered).length
     lines.push(`  ${state.id}  ${outcomeLabel(snapshot)}  ${covered}/${state.acceptance.length}  ${state.goal}`)
   }

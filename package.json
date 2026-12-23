@@ -1,7 +1,7 @@
 {
   "name": "@jiyr0119/dsh-mission-deck",
-  "version": "0.6.4",
-  "description": "任务舱 — 会话语义级任务卡：开任务冻结验收标准、每条交付记一条证据、HEAD 变了自动标 stale、关闭时校验覆盖；四个工具 + /deck + 右侧栏只读面板。不联网、不改会话。 | Mission Deck: freeze acceptance criteria, record receipts, go stale when HEAD moves, verify coverage on close — four tools, /deck, and a read-only sidebar panel.",
+  "version": "0.7.0",
+  "description": "任务舱 — 会话语义级任务卡：开任务冻结验收标准、每条交付记一条证据、实测证据自动绑定 HEAD、无指纹或 HEAD 未知标为不可验证、HEAD 变了自动标 stale、关闭时校验覆盖；七个工具 + /deck + 右侧栏只读面板。插件自身不联网、不改会话，仅复核时拉起一个只读复核子 agent。 | Mission Deck: freeze acceptance criteria, record receipts, auto-bind measured evidence to HEAD, mark missing/unknown fingerprints unverifiable, go stale when HEAD moves, and verify coverage on close — seven tools, /deck, and a read-only sidebar panel. No network calls from the plugin and no session edits; its only agent start is one read-only reviewer subagent for mission_review.",
   "license": "MIT",
   "type": "module",
   "main": "lib/index.js",
@@ -42,7 +42,11 @@
     "mission",
     "task",
     "evidence",
+    "review",
+    "acceptance",
+    "delivery",
     "验收",
+    "复核",
     "任务舱",
     "sidebar"
   ],
@@ -66,6 +70,7 @@
     "test:watch": "vitest",
     "typecheck": "tsc --noEmit",
     "smoke": "node scripts/smoke.mjs",
+    "compat": "node scripts/compat.mjs",
     "check": "npm run typecheck && npm test && npm run build && npm run smoke"
   },
   "dependencies": {

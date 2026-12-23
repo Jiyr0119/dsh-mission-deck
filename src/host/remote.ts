@@ -14,7 +14,7 @@
  */
 import type { Context } from '@deepseek-ai/cordis'
 import { Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
-import { MISSION_NAMESPACE, emptySnapshot, encodeSnapshot, type ContextBudgetView } from '../shared'
+import { MISSION_NAMESPACE, emptySnapshot, encodeSnapshot, type ClosePolicy, type ContextBudgetView } from '../shared'
 import { replayAll, snapshotOf } from './mission'
 import { headOf } from './tools'
 import { collectTeam } from './adapters'
@@ -25,16 +25,17 @@ import type { MissionStore } from './store'
  * @param store - journal to read.
  * @param sessionId - target session; empty is refused, not defaulted.
  * @param head - current HEAD sha, or null.
+ * @param policy - close gates in effect; omitted means no gates.
  * @returns the snapshot JSON the panel renders.
  */
-export async function missionSnapshotText(store: MissionStore, sessionId: string, head: string | null): Promise<string> {
+export async function missionSnapshotText(store: MissionStore, sessionId: string, head: string | null, policy?: ClosePolicy): Promise<string> {
   if (typeof sessionId !== 'string' || sessionId.trim() === '') {
     throw new Error('sessionId is required')
   }
   const { events } = await store.read(sessionId)
   const states = replayAll(events)
   if (states.length === 0) return encodeSnapshot(emptySnapshot())
-  return encodeSnapshot(snapshotOf(states, head, new Date().toISOString()))
+  return encodeSnapshot(snapshotOf(states, head, new Date().toISOString(), policy))
 }
 
 /** Resolvers the panel channel needs from the Host. */
@@ -45,6 +46,8 @@ export interface MissionDeckServiceOptions {
   readonly contextOf?: (sessionId: string) => ContextBudgetView | null
   /** Swarm board directory; defaults to `<DSH_HOME>/storages/swarm-board`. */
   readonly swarmStateDir?: string
+  /** Close gates in effect for the card (`gate` / `acceptance` / `review`); omitted means no gates. */
+  readonly policy?: () => ClosePolicy
 }
 
 /** Host half of the panel channel. */
@@ -75,7 +78,7 @@ export class MissionDeckService extends TypertRemoteService {
   async snapshot(sessionId: string, signal: AbortSignal): Promise<string> {
     signal.throwIfAborted()
     const cwd = typeof sessionId === 'string' ? this.cwdOf(sessionId) : null
-    return missionSnapshotText(this.store, sessionId, await headOf(cwd ?? process.cwd()))
+    return missionSnapshotText(this.store, sessionId, await headOf(cwd ?? process.cwd()), this.options.policy?.())
   }
 
   /**
