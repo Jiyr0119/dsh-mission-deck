@@ -207,13 +207,14 @@ export function readContextBudget(sessions: SessionsLike | undefined, projection
 export async function collectTeam(
   sessionId: string,
   options: {
-    readonly cwdOf?: (sessionId: string) => string | null
+    /** Session working directory; may resolve asynchronously (the Host wires it async). */
+    readonly cwdOf?: (sessionId: string) => string | null | Promise<string | null>
     readonly contextOf?: (sessionId: string) => ContextBudgetView | null
     readonly swarmStateDir?: string
     readonly towerReader?: (cwd: string) => Promise<TowerView | null>
   } = {},
 ): Promise<TeamView> {
-  const cwd = options.cwdOf?.(sessionId) ?? process.cwd()
+  const cwd = (await options.cwdOf?.(sessionId)) ?? process.cwd()
   const towerReader = options.towerReader ?? ((dir: string) => readTower(dir))
   const [swarm, tower] = await Promise.all([
     readSwarm(sessionId, options.swarmStateDir).catch(() => null),

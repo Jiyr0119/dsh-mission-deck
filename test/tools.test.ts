@@ -353,64 +353,61 @@ describe('mission_close', () => {
   })
 })
 
-describe('plan gate (gate: user)', () => {
-  function gated(options: Record<string, unknown> = {}) {
-    return createTools(store, { gate: 'user' }, {
-      head: async () => head,
-      now: () => new Date(Date.UTC(2026, 11, 18, 0, 0, clock++)),
-      verifyTip: async (tip) => tip,
-      ...options,
-    })
-  }
-  function callGated(tool: MissionTool, args: Record<string, unknown>) {
-    return tool.execute(args, exec)
-  }
-
-  it('blocks evidence until the plan is approved and locks an approved plan', async () => {
-    const tools2 = gated()
-    const start = tools2.find((t) => t.name === 'mission_start')!
-    const plan = tools2.find((t) => t.name === 'mission_plan')!
-    const evidence = tools2.find((t) => t.name === 'mission_evidence')!
-    const status = tools2.find((t) => t.name === 'mission_status')!
-
-    const started = JSON.parse(await callGated(start, { goal: '把搜索延迟降到 200ms 内', acceptance: ['p95 < 200ms'] })) as { id: string }
-    await expect(callGated(evidence, { kind: 'test', ref: 'run_1' })).rejects.toThrow(/PLAN_NOT_APPROVED/u)
-
-    await expect(callGated(plan, { steps: [{ id: 's1', text: '量基线' }], basis: '预算不够' })).rejects.toThrow(/BASIS_NOT_IN_GOAL/u)
-
-    const pending = JSON.parse(await callGated(plan, {
+describe('plan is a record only (v0.8)', () => {
+  it('records a plan as recorded and never blocks evidence or close', async () => {
+    await run('mission_start', { goal: '把搜索延迟降到 200ms 内', acceptance: ['p95 < 200ms'] })
+    const planned = await run('mission_plan', {
       steps: [{ id: 's1', text: '量基线' }, { id: 's2', text: '改索引' }],
       basis: '搜索延迟降到 200ms',
-    })) as { plan: { planId: number, status: string, steps: unknown[] } }
-    expect(pending.plan.planId).toBe(1)
-    expect(pending.plan.status).toBe('pending')
-    expect(pending.plan.steps).toHaveLength(2)
-
-    await callGated(evidence, { kind: 'test', ref: 'run_1' }).catch((error: Error) => expect(error.message).toMatch(/PLAN_NOT_APPROVED/u))
-
-    // the user approves through /deck approve (same journal event)
-    await store.append('session-1', {
-      v: 1, at: new Date().toISOString(), kind: 'mission/plan-approved', missionId: started.id, planId: 1,
     })
-    const approved = JSON.parse(await callGated(status, {})) as { plan: { status: string } }
-    expect(approved.plan.status).toBe('approved')
+    expect(planned.plan).toMatchObject({ planId: 1, status: 'recorded', basis: '搜索延迟降到 200ms' })
+    expect(planned.plan?.steps).toEqual([{ id: 's1', text: '量基线' }, { id: 's2', text: '改索引' }])
+    expect(planned.canClose).toBe(false)
 
-    await expect(callGated(plan, { steps: [{ id: 's1', text: '再来' }], basis: '搜索延迟' })).rejects.toThrow(/PLAN_LOCKED/u)
-    const ok = await callGated(evidence, { kind: 'test', ref: 'run_1', acceptance: [1] })
-    expect(JSON.parse(ok).acceptance[0].covered).toBe(true)
+    const covered = await run('mission_evidence', { kind: 'test', ref: 'run_1', acceptance: [1] })
+    expect(covered.acceptance[0]?.covered).toBe(true)
+    expect(covered.canClose).toBe(true)
+    const closed = await run('mission_close', { outcome: 'delivered', summary: 'done' })
+    expect(closed.outcome).toBe('delivered')
   })
 
-  it('records a plan without approval when the gate is off', async () => {
-    await store.append('session-plain', { v: 1, at: new Date().toISOString(), kind: 'mission/started', missionId: 'm-plain', goal: 'plain goal', acceptance: ['one'] })
-    const plain = createTools(store, {}, { head: async () => head, now: () => new Date(), verifyTip: async (tip) => tip })
-    const plainExec = { agent: { id: 'session-plain' } }
-    const plan = plain.find((t) => t.name === 'mission_plan')!
-    const planOut = JSON.parse(await plan.execute({ steps: [{ id: 's1', text: 'do it' }], basis: 'plain goal' }, plainExec)) as { plan: { status: string, planId: number } }
-    expect(planOut.plan.status).toBe('recorded')
-    expect(planOut.plan.planId).toBe(1)
-    const evidence = plain.find((t) => t.name === 'mission_evidence')!
-    const evOut = JSON.parse(await evidence.execute({ kind: 'test', ref: 'run_1', acceptance: [1] }, plainExec)) as { acceptance: { covered: boolean }[] }
-    expect(evOut.acceptance[0].covered).toBe(true)
+  it('still validates the basis and the step count', async () => {
+    await run('mission_start', { goal: '把搜索延迟降到 200ms 内', acceptance: ['one'] })
+    await expect(tool('mission_plan').execute({ steps: [{ id: 's1', text: '量基线' }], basis: '预算不够' }, exec)).rejects.toThrow(/BASIS_NOT_IN_GOAL/u)
+    const tooMany = Array.from({ length: 13 }, (_, index) => ({ id: `s${index + 1}`, text: 'x' }))
+    await expect(tool('mission_plan').execute({ steps: tooMany, basis: '搜索延迟' }, exec)).rejects.toThrow(/TOO_MANY_STEPS/u)
+  })
+
+  it('allows resubmission and replaces an old approved plan instead of locking it', async () => {
+    const started = await run('mission_start', { goal: '把搜索延迟降到 200ms 内', acceptance: ['p95 < 200ms'] })
+    // Legacy journal: /deck approve wrote plan-approved while a plan gate existed.
+    await store.append('session-1', {
+      v: 1, at: new Date().toISOString(), kind: 'mission/plan', missionId: started.id, planId: 1,
+      steps: [{ id: 's1', text: 'v1' }], basis: '搜索延迟', recorded: false,
+    })
+    await store.append('session-1', { v: 1, at: new Date().toISOString(), kind: 'mission/plan-approved', missionId: started.id, planId: 1 })
+    expect((await run('mission_status')).plan?.status).toBe('approved')
+
+    const replaced = await run('mission_plan', { steps: [{ id: 's1', text: 'v2' }, { id: 's2', text: 'v3' }], basis: '搜索延迟降到 200ms' })
+    expect(replaced.plan).toMatchObject({ planId: 2, status: 'recorded' })
+    expect(replaced.plan?.steps).toEqual([{ id: 's1', text: 'v2' }, { id: 's2', text: 'v3' }])
+    // The newest plan can also be replaced again; planId keeps increasing.
+    const third = await run('mission_plan', { steps: [{ id: 's1', text: 'v4' }], basis: '搜索延迟' })
+    expect(third.plan).toMatchObject({ planId: 3, status: 'recorded' })
+  })
+
+  it('never blocks close on an old approved plan', async () => {
+    const started = await run('mission_start', { goal: 'g', acceptance: ['one'] })
+    await store.append('session-1', {
+      v: 1, at: new Date().toISOString(), kind: 'mission/plan', missionId: started.id, planId: 1,
+      steps: [{ id: 's1', text: 'do it' }], basis: 'g', recorded: false,
+    })
+    await store.append('session-1', { v: 1, at: new Date().toISOString(), kind: 'mission/plan-approved', missionId: started.id, planId: 1 })
+    const covered = await run('mission_evidence', { kind: 'test', ref: 'run_1', acceptance: [1] })
+    expect(covered.plan?.status).toBe('approved')
+    expect(covered.canClose).toBe(true)
+    const closed = await run('mission_close', { outcome: 'delivered' })
+    expect(closed.outcome).toBe('delivered')
   })
 })
 
@@ -502,6 +499,57 @@ describe('archive and resume', () => {
 
   it('refuses an unknown archive reference', async () => {
     await expect(run('mission_start', { resumeFrom: 'm-ghost' })).rejects.toThrow(/CARD_NOT_FOUND/u)
+  })
+
+  it('freezes coverage at close, archives the plan, and restores it on resume with evidence starting empty', async () => {
+    await run('mission_start', { goal: '把搜索延迟降到 200ms 内', acceptance: ['p95 < 200ms', '测试全绿'] })
+    await run('mission_plan', {
+      steps: [{ id: 's1', text: '量基线' }, { id: 's2', text: '改索引' }],
+      basis: '搜索延迟降到 200ms',
+    })
+    await run('mission_evidence', { kind: 'test', ref: 'run_1', tip: 'aaaaaaa', acceptance: [1] })
+    const closed = await run('mission_close', { outcome: 'partial', summary: '一条没做完' })
+    expect(closed.plan).toMatchObject({ planId: 1, status: 'recorded' })
+
+    // The close event and the archive row freeze the close-time coverage.
+    const events = (await store.read('session-1')).events
+    const closeEvent = events.find((event) => event.kind === 'mission/closed')
+    expect(closeEvent).toMatchObject({ covered: 1, total: 2 })
+    const cards = await readCards(store)
+    expect(cards[0]).toMatchObject({ id: closed.id, covered: 1, total: 2 })
+    expect(cards[0]?.plan).toEqual({
+      steps: [{ id: 's1', text: '量基线' }, { id: 's2', text: '改索引' }],
+      basis: '搜索延迟降到 200ms',
+    })
+
+    // HEAD moves after close: a new mission's history row keeps the frozen 1/2.
+    head = 'bbbbbbb'
+    const next = await run('mission_start', { goal: 'next', acceptance: ['x'] })
+    expect(next.history[0]).toMatchObject({ id: closed.id, covered: 1, total: 2 })
+
+    // Resume in a fresh conversation: the plan comes back, evidence starts empty.
+    const text = await tool('mission_start').execute({ resumeFrom: 'last' }, { agent: { id: 'session-resume-plan' } })
+    const resumed = parseSnapshot(text)
+    expect(resumed?.resumedFrom).toBe(closed.id)
+    expect(resumed?.goal).toBe('把搜索延迟降到 200ms 内')
+    expect(resumed?.plan).toMatchObject({
+      planId: 1,
+      status: 'recorded',
+      basis: '搜索延迟降到 200ms',
+    })
+    expect(resumed?.plan?.steps).toEqual([{ id: 's1', text: '量基线' }, { id: 's2', text: '改索引' }])
+    expect(resumed?.evidence).toHaveLength(0)
+    expect(resumed?.acceptance.every((item) => !item.covered)).toBe(true)
+    expect(resumed?.history).toEqual([])
+  })
+
+  it('resumes a card that had no plan without inventing one', async () => {
+    await run('mission_start', { goal: 'g', acceptance: ['one'] })
+    const closed = await run('mission_close', { outcome: 'abandoned' })
+    const text = await tool('mission_start').execute({ resumeFrom: closed.id }, { agent: { id: 'session-resume-noplan' } })
+    const resumed = parseSnapshot(text)
+    expect(resumed?.resumedFrom).toBe(closed.id)
+    expect(resumed?.plan).toBeNull()
   })
 })
 
@@ -711,17 +759,6 @@ describe('review gate (review: required)', () => {
 })
 
 describe('canClose mirrors the close gates', () => {
-  async function seedCovered(session: string, missionId: string): Promise<void> {
-    await store.append(session, { v: 1, at: new Date().toISOString(), kind: 'mission/started', missionId, goal: 'g', acceptance: ['one'] })
-    await store.append(session, {
-      v: 1,
-      at: new Date().toISOString(),
-      kind: 'mission/evidence',
-      missionId,
-      evidence: { id: 'e-1', kind: 'test', ref: 'run_1', tip: 'aaaaaaa', acceptance: [1] },
-    })
-  }
-
   it('is true with the default policy once every criterion is covered and the mission is open', async () => {
     await run('mission_start', { goal: 'g', acceptance: ['one'] })
     const open = await run('mission_evidence', { kind: 'test', ref: 'run_1', acceptance: [1] })
@@ -732,32 +769,36 @@ describe('canClose mirrors the close gates', () => {
     expect(closed.canClose).toBe(false)
   })
 
-  it('is false while gate: user lacks an approved plan, and close agrees', async () => {
-    const gatedTools = createTools(store, { gate: 'user' }, {
+  it('is true with a recorded plan or an old approved plan, and close agrees', async () => {
+    await run('mission_start', { goal: 'g', acceptance: ['one'] })
+    await run('mission_plan', { steps: [{ id: 's1', text: 'do it' }], basis: 'g' })
+    const snap = await run('mission_evidence', { kind: 'test', ref: 'run_1', acceptance: [1] })
+    expect(snap.plan?.status).toBe('recorded')
+    expect(snap.canClose).toBe(true)
+    const closed = await run('mission_close', { outcome: 'delivered' })
+    expect(closed.outcome).toBe('delivered')
+    expect(closed.canClose).toBe(false)
+
+    // Legacy journal: a pending plan approved by /deck approve still leaves close open.
+    const legacy = createTools(store, {}, {
       head: async () => head,
       now: () => new Date(Date.UTC(2026, 11, 18, 0, 0, clock++)),
       verifyTip: async (tip) => tip,
     })
-    const e = { agent: { id: 'session-gate-canclose' } }
-    await seedCovered('session-gate-canclose', 'm-gate')
-    const t = (name: string) => gatedTools.find((candidate) => candidate.name === name)!
-
-    let snap = parseSnapshot(await t('mission_status').execute({}, e))
-    expect(snap?.acceptance[0]?.covered).toBe(true)
-    expect(snap?.canClose).toBe(false)
-
-    await t('mission_plan').execute({ steps: [{ id: 's1', text: 'do it' }], basis: 'g' }, e)
-    snap = parseSnapshot(await t('mission_status').execute({}, e))
-    expect(snap?.plan?.status).toBe('pending')
-    expect(snap?.canClose).toBe(false)
-    await expect(t('mission_close').execute({ outcome: 'delivered' }, e)).rejects.toThrow(/PLAN_NOT_APPROVED/u)
-
-    await store.append('session-gate-canclose', { v: 1, at: new Date().toISOString(), kind: 'mission/plan-approved', missionId: 'm-gate', planId: 1 })
-    snap = parseSnapshot(await t('mission_status').execute({}, e))
-    expect(snap?.canClose).toBe(true)
-    const closed = parseSnapshot(await t('mission_close').execute({ outcome: 'delivered' }, e))
-    expect(closed?.outcome).toBe('delivered')
-    expect(closed?.canClose).toBe(false)
+    const e = { agent: { id: 'session-legacy-canclose' } }
+    const t = (name: string) => legacy.find((candidate) => candidate.name === name)!
+    const started = parseSnapshot(await t('mission_start').execute({ goal: 'g', acceptance: ['one'] }, e))
+    await store.append('session-legacy-canclose', {
+      v: 1, at: new Date().toISOString(), kind: 'mission/plan', missionId: started!.id, planId: 1,
+      steps: [{ id: 's1', text: 'do it' }], basis: 'g', recorded: false,
+    })
+    await store.append('session-legacy-canclose', { v: 1, at: new Date().toISOString(), kind: 'mission/plan-approved', missionId: started!.id, planId: 1 })
+    const legacySnap = parseSnapshot(await t('mission_evidence').execute({ kind: 'test', ref: 'run_1', acceptance: [1] }, e))
+    expect(legacySnap?.plan?.status).toBe('approved')
+    expect(legacySnap?.canClose).toBe(true)
+    const legacyClosed = parseSnapshot(await t('mission_close').execute({ outcome: 'delivered' }, e))
+    expect(legacyClosed?.outcome).toBe('delivered')
+    expect(legacyClosed?.canClose).toBe(false)
   })
 
   it('is false under review: required until a fresh pass verdict exists, and close agrees', async () => {

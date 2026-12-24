@@ -1,5 +1,5 @@
 import type { JournalEvent } from './store';
-import { type ClosePolicy, type EvidenceKind, type MissionOutcome, type MissionSnapshot } from '../shared';
+import { type ClosePolicy, type EvidenceKind, type MissionOutcome, type MissionSnapshot, type MissionSummary } from '../shared';
 /** One evidence record recovered from the journal. */
 export interface EvidenceRecord {
     /** Stable id. */
@@ -39,6 +39,10 @@ export interface MissionState {
     readonly outcome: MissionOutcome | null;
     /** Closing summary, or null. */
     readonly summary: string | null;
+    /** Criteria covered at close time, frozen by the close event; null for old logs. */
+    readonly closedCovered: number | null;
+    /** Total criteria at close time, frozen by the close event; null for old logs. */
+    readonly closedTotal: number | null;
     /** Optional plan for this mission, or null. */
     readonly plan: PlanState | null;
     /** Who accepted a delivered close, or null. */
@@ -94,7 +98,7 @@ export interface PlanState {
     readonly steps: readonly PlanStepState[];
     /** Quoted basis from the user's goal. */
     readonly basis: string;
-    /** pending = waiting for the user; recorded = gate off; approved / rejected. */
+    /** recorded = plan only (v0.8); pending / approved / rejected survive for old journals. */
     readonly status: 'pending' | 'recorded' | 'approved' | 'rejected';
     /** ISO-8601 submission time. */
     readonly submittedAt: string;
@@ -122,6 +126,15 @@ export declare function replayAll(events: readonly JournalEvent[]): MissionState
  */
 export declare function replay(events: readonly JournalEvent[]): MissionState | null;
 /**
+ * Project one mission into its history row.
+ * @param state - replayed mission state.
+ * @param head - current HEAD sha, or null.
+ * @returns the summary row. A closed mission reports the coverage frozen by its close
+ *   event, so moving HEAD later never rewrites history; old journals without frozen
+ *   counts fall back to the current calculation.
+ */
+export declare function summaryOf(state: MissionState, head: string | null): MissionSummary;
+/**
  * Project replayed missions into the card snapshot.
  *
  * The chosen mission is the open one; when every mission is closed, the latest closed
@@ -129,7 +142,7 @@ export declare function replay(events: readonly JournalEvent[]): MissionState | 
  * @param states - replayed missions, oldest first.
  * @param head - current HEAD sha, or null.
  * @param now - ISO-8601 timestamp used when state has no activity yet.
- * @param policy - close gates in effect; defaults to no gates (`DEFAULT_CLOSE_POLICY`).
+ * @param policy - close checks in effect; defaults to `DEFAULT_CLOSE_POLICY`.
  * @returns the snapshot both the tool result and the card render.
  */
 export declare function snapshotOf(states: readonly MissionState[], head: string | null, now: string, policy?: ClosePolicy): MissionSnapshot;

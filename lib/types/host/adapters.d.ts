@@ -31,7 +31,8 @@ export declare function readContextBudget(sessions: SessionsLike | undefined, pr
  * @returns the view; adapters that found nothing are null.
  */
 export declare function collectTeam(sessionId: string, options?: {
-    readonly cwdOf?: (sessionId: string) => string | null;
+    /** Session working directory; may resolve asynchronously (the Host wires it async). */
+    readonly cwdOf?: (sessionId: string) => string | null | Promise<string | null>;
     readonly contextOf?: (sessionId: string) => ContextBudgetView | null;
     readonly swarmStateDir?: string;
     readonly towerReader?: (cwd: string) => Promise<TowerView | null>;

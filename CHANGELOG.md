@@ -1,5 +1,34 @@
 # Changelog
 
+## 0.8.0 — 2026-12-24
+
+### Added
+
+- **Plan carried through resume.** `cards/index.json` rows may now carry an optional `plan` (`steps` + `basis`, written as `null` when the mission had none; old rows without the field mean no plan). `/deck resume [id|last]` and `mission_start({ resumeFrom })` restore an archived plan as the new mission's `recorded` plan (fresh `planId` 1, same steps and basis); the goal and acceptance criteria are copied verbatim and **evidence still starts from zero** (old receipts, review and history do not migrate). `mission_close` writes the current plan and the close-time counts into the archive row.
+- **Close-time coverage frozen for history.** `mission/closed` now stores the close-time `covered` / `total`; `history` summaries and `/deck list` report those frozen counts after HEAD moves, so they agree with the archived card instead of dropping when old evidence turns stale. Old journals whose close event lacks the fields fall back to recomputing against the current HEAD. This is a history/list freeze only: the closed mission's own main card still recomputes `stale` / `unverifiable` acceptance rows against the current HEAD, as before.
+- **One cwd resolution path.** Tools resolve the calling session's directory with `workingDirectory.ensure(agent)`; `/deck` and the sidebar panel now look up the live agent and prefer `ensure`, falling back to `workingDirectory.get(session)` when no live agent is available (async resolution is awaited through the command, panel and team snapshots). `/deck`, the panel and the tools therefore read the same directory and share the same in-process journal lock.
+
+### Changed
+
+- **Plan handling moved to DSH plan mode.** `mission_plan` is a record only: every new plan is stored as `recorded`, never blocks `mission_evidence` or `mission_close(delivered)`, and never affects `canClose`. `canClose` now folds in coverage plus the `review: required` and `acceptance: user` policies only. Need the user to approve a plan? Use DSH's built-in plan mode (`/plan`): the model presents the plan through `exit_plan_mode`, and the user approves it or asks for changes there. Mission Deck does not read plan-mode state, so a recorded plan says nothing about plan-mode approval.
+- **Legacy plan journals stay readable, display-only.** Old journals may still carry `pending` / `approved` / `rejected` plan statuses from the removed plan gate; replay keeps them for display, and none of them gates evidence, a close or `canClose`. A new `mission_plan` replaces an old approved plan instead of refusing with `PLAN_LOCKED`.
+- **Ledger projection deferred.** v0.8 does not project the ledger into the session log: DSH does not allow plugins to append new event types to the session log, and `appendPluginRecord` is reserved for DSH's experimental packages. The journal remains the plugin's only live ledger, and cross-session continuity comes from the archive cards. README and `docs/DETAIL` now state this plainly instead of promising ledger projections; whether to revisit it is left to v0.9, driven by real usage data.
+- **Docs and metadata.** README (EN/ZH), `docs/DETAIL` (EN/ZH) and `docs/COMPARISON` (EN/ZH) updated for v0.8: seven-tool table, command list without approve/reject, recorded-only plans plus DSH plan mode, archive plan carry-over, close-time coverage freeze, unified cwd resolution, ledger-projection limits, a single current roadmap (v0.7 and v0.8 released together; v0.8 current; next v0.9 — ledger projection or deeper evidence verification only if usage data justifies it, no new approval gates), and the plan-mode/Tower split (plan approval via `/plan`; Tower keeps branch/tip review). COMPARISON no longer lists plan approval or `/deck approve|reject` as Mission Deck's surface. Package metadata: version `0.8.0`; description updated (seven tools, recorded plans carried through resume, frozen close-time coverage); keywords unchanged.
+- **Unchanged from v0.7.** Seven tools (`mission_start`, `mission_plan`, `mission_evidence`, `mission_status`, `mission_close`, `mission_review`, `mission_verdict`), `mission_review` still runnable on demand and `review: required` still available, `acceptance: user` still confirmed through `userQuestions`, `scripts/compat.mjs` still pinned to `0.3.0-rc.4`, and dependency versions are unchanged. The v0.7 evidence rules (auto-bound HEAD, `unverifiable`, `file` checks, review-session safety) and UI noise reduction are unchanged.
+
+### Removed
+
+- **Plan gate (breaking).** The `gate` config field, the `PLAN_NOT_APPROVED` and `PLAN_LOCKED` refusals, and the `gate: user` behavior that blocked `mission_evidence` and `mission_close(delivered)` until a plan was approved are removed. Profiles that still carry a `gate` key no longer have a plan gate.
+- **Plan approval commands (breaking).** `/deck approve [planId]` and `/deck reject [planId]` are gone: `/deck` now only reads (`status`, `list`, `export`, `plan`, `cards`, `help`), and `resume` is the only subcommand that appends to the journal. Plan approval lives in DSH plan mode (`/plan`); old `mission/plan-approved` / `mission/plan-rejected` journal events are read for history only, and an unknown `/deck` subcommand returns the updated usage text.
+
+### Fixed
+
+- `history` and `/deck list` no longer under-report a closed mission after HEAD moves: they show the close-time coverage frozen in `mission/closed` (matching `cards/index.json`), while old journals without the fields fall back to the current HEAD. Previously both recomputed against the current HEAD.
+- A closed mission's archived row and its `history` row can no longer disagree on coverage: both use the close-time counts computed in `mission_close`.
+- `mission_plan` no longer leaves an old `approved` plan locked or refuses a resubmission with `PLAN_LOCKED`; a new plan always replaces the previous one.
+- `/deck`, the panel and the tools no longer disagree on the session directory: `/deck` and the panel prefer `workingDirectory.ensure` for the live agent and fall back to `get(session)` when no live agent exists, while tools already use `ensure(agent)`; async cwd resolution is awaited in the command, panel and team paths.
+- Documentation inaccuracies removed: `gate: user`, `/deck approve` / `/deck reject`, `PLAN_NOT_APPROVED` and `PLAN_LOCKED` are described only as removed v0.4 behavior in historical entries; the current tool table, config table, roadmap and boundaries describe recorded-only plans and DSH plan mode, and state that the ledger is not projected into the session log.
+
 ## 0.7.0 — 2026-12-23
 
 ### Added

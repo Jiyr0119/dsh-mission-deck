@@ -90,7 +90,10 @@ export interface PlanView {
     readonly steps: readonly PlanStepView[];
     /** The part of the goal this plan serves, quoted from the user's words. */
     readonly basis: string;
-    /** pending = waiting for the user; approved = unlocked; recorded = gate is off. */
+    /**
+     * `recorded` is the only status v0.8 writes: a plan is a record, not a gate.
+     * `pending` / `approved` / `rejected` are kept for reading old journals.
+     */
     readonly status: 'pending' | 'approved' | 'rejected' | 'recorded';
 }
 /** Reviewer state shown on the card. */
@@ -157,7 +160,7 @@ export interface MissionSnapshot {
     readonly history: readonly MissionSummary[];
     /**
      * True when `mission_close(delivered)` would succeed without further human action:
-     * coverage is complete and every configured gate is satisfied. With `acceptance:
+     * coverage is complete and the configured checks are satisfied. With `acceptance:
      * user` this is always false because the user still has to confirm at close time.
      */
     readonly canClose: boolean;
@@ -180,16 +183,14 @@ export interface MissionSnapshot {
         readonly unverifiable: number;
     };
 }
-/** Close gates in effect when a snapshot is rendered. */
+/** Close checks in effect when a snapshot is rendered. */
 export interface ClosePolicy {
-    /** `user` requires an approved plan (gate: user). */
-    readonly gate: 'off' | 'user';
     /** `user` asks the user to accept a delivered close (acceptance: user). */
     readonly acceptance: 'auto' | 'user';
     /** `required` requires a fresh pass verdict for delivered (review: required). */
     readonly review: 'off' | 'required';
 }
-/** Default policy: no plan gate, automatic acceptance, no reviewer requirement. */
+/** Default policy: automatic acceptance, no reviewer requirement. */
 export declare const DEFAULT_CLOSE_POLICY: ClosePolicy;
 /**
  * Allocate a mission id.

@@ -116,4 +116,42 @@ describe('collectTeam', () => {
     expect(view.context).toBeNull()
     expect(typeof view.readAt).toBe('string')
   })
+
+  it('passes a synchronously resolved cwd to the tower reader', async () => {
+    const seen: string[] = []
+    const view = await collectTeam('s1', {
+      cwdOf: () => '/sync/dir',
+      towerReader: async (cwd) => {
+        seen.push(cwd)
+        return null
+      },
+    })
+    expect(seen).toEqual(['/sync/dir'])
+    expect(view.tower).toBeNull()
+  })
+
+  it('awaits an asynchronously resolved cwd before reading tower state', async () => {
+    const seen: string[] = []
+    const view = await collectTeam('s1', {
+      cwdOf: async () => '/async/dir',
+      towerReader: async (cwd) => {
+        seen.push(cwd)
+        return { missions: [] }
+      },
+    })
+    expect(seen).toEqual(['/async/dir'])
+    expect(view.tower).toEqual({ missions: [] })
+  })
+
+  it('falls back to the Host cwd when cwdOf resolves null', async () => {
+    const seen: string[] = []
+    await collectTeam('s1', {
+      cwdOf: async () => null,
+      towerReader: async (cwd) => {
+        seen.push(cwd)
+        return null
+      },
+    })
+    expect(seen).toEqual([process.cwd()])
+  })
 })

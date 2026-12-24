@@ -1,5 +1,5 @@
 /**
- * The four tools v0.2 ships.
+ * The mission tools (v0.8).
  *
  * Deliberate limits:
  * - `mission_start` freezes the goal and acceptance criteria; nothing can add a
@@ -39,7 +39,7 @@ import {
 import { MissionStore } from './store'
 import { digestOfFields, replayAll, snapshotOf, type MissionState } from './mission'
 import { readField, type ConfigField } from './config'
-import { findCard, writeCard } from './archive'
+import { findCard, writeCard, type ArchivedPlan } from './archive'
 import { clearReviewRequest, readReviewRequest, writeReviewRequest } from './review'
 import { withLock } from './lock'
 
@@ -49,8 +49,6 @@ export interface MissionToolsConfig {
   readonly dataDir?: ConfigField<string>
   /** Most criteria one mission may freeze. */
   readonly maxAcceptance?: ConfigField<number>
-  /** Plan gate: `off` (default) or `user` (evidence and delivered close wait for /deck approve). */
-  readonly gate?: ConfigField<string>
   /** Delivery acceptance: `auto` (default) or `user` (delivered asks the user via userQuestions). */
   readonly acceptance?: ConfigField<string>
   /** Reviewer requirement: `off` (default) or `required` (delivered needs a fresh pass verdict). */
@@ -104,8 +102,8 @@ export interface MissionToolsOptions {
   readonly now?: () => Date
   /** Session id of the caller, when the platform's exec object is unavailable. */
   readonly sessionId?: () => string
-  /** Working directory of the calling session; falls back to `process.cwd()`. */
-  readonly cwd?: (exec: unknown) => Promise<string | null>
+  /** Working directory of the calling session; sync or async; falls back to `process.cwd()`. */
+  readonly cwd?: (exec: unknown) => string | null | Promise<string | null>
   /** Commit-tip verifier; returns the full sha, null for a bad tip, or the input when verification is unavailable. */
   readonly verifyTip?: (tip: string, cwd: string) => Promise<string | null>
   /** Human acceptance channel, required when `acceptance: 'user'`; injected by the Host. */
@@ -259,38 +257,30 @@ export function createTools(
     const configured = readField(config.maxAcceptance, ACCEPTANCE_MAX)
     return Math.min(Math.max(1, Math.trunc(configured)), ACCEPTANCE_MAX)
   }
-  const gate = (): 'off' | 'user' => (String(readField(config.gate, 'off')).trim().toLowerCase() === 'user' ? 'user' : 'off')
   const acceptance = (): 'auto' | 'user' => (String(readField(config.acceptance, 'auto')).trim().toLowerCase() === 'user' ? 'user' : 'auto')
   const reviewRequired = (): boolean => String(readField(config.review, 'off')).trim().toLowerCase() === 'required'
-  /** Close gates in effect for the card snapshot (mirrors mission_close's checks). */
+  /** Close checks in effect for the card snapshot (mirrors mission_close's checks). */
   const policy = (): ClosePolicy => ({
-    gate: gate(),
     acceptance: acceptance(),
     review: reviewRequired() ? 'required' : 'off',
   })
 
+  /** Session working directory without the process fallback; null when unavailable. */
+  const cwdFrom = async (exec: unknown): Promise<string | null> => {
+    try {
+      return (await options.cwd?.(exec)) ?? null
+    } catch {
+      return null
+    }
+  }
+
   /** Session working directory, falling back to the Host process cwd. */
   const cwdOf = async (exec: unknown): Promise<string> => {
-    try {
-      return (await options.cwd?.(exec)) ?? process.cwd()
-    } catch {
-      return process.cwd()
-    }
+    return (await cwdFrom(exec)) ?? process.cwd()
   }
 
   /** Stable digest of the evidence the user is asked to accept. */
   const digestOf = (snapshot: MissionSnapshot): string => digestOfFields(snapshot.acceptance, snapshot.evidence)
-
-  /** The open mission must have an approved plan when the plan gate is on. */
-  const requirePlan = (open: MissionState): void => {
-    if (gate() !== 'user') return
-    if (open.plan?.status === 'approved') return
-    fail(
-      'PLAN_NOT_APPROVED',
-      open.plan === null ? 'the plan gate is on and no plan was submitted' : `plan #${open.plan.planId} is not approved`,
-      'submit mission_plan, then ask the user to run /deck approve',
-    )
-  }
 
   const append = async (sessionId: string, event: { readonly kind: string } & Record<string, unknown>): Promise<void> => {
     await store.append(sessionId, { v: 1, at: now().toISOString(), ...event })
@@ -303,7 +293,7 @@ export function createTools(
     description:
       'Open a mission in this conversation: freeze the user\'s goal and 1-12 acceptance criteria before doing any work. '
       + 'The criteria cannot be added to later, so "delivered" cannot be reached by moving the line. '
-      + 'Pass `resumeFrom` (an archived mission id or `last`) alone to copy the goal and criteria of a closed card instead. '
+      + 'Pass `resumeFrom` (an archived mission id or `last`) alone to copy the goal and criteria, and restore any archived plan, from a closed card instead; evidence starts fresh. '
       + 'A conversation has at most one open mission; close it with mission_close before starting the next. '
       + 'Call it only when the user asked for a multi-step deliverable; a one-line answer needs no mission.',
     parameters: {
@@ -347,8 +337,9 @@ export function createTools(
       let goal: string
       let acceptance: string[]
       let resumedFrom: string | null = null
+      let resumedPlan: ArchivedPlan | null = null
       if (resumeRef !== '') {
-        const cwd = await (options.cwd?.(exec) ?? Promise.resolve(null)).catch(() => null)
+        const cwd = await cwdFrom(exec)
         const card = await findCard(store, resumeRef, cwd)
         if (card === null) {
           fail('CARD_NOT_FOUND', `no archived card matches "${resumeRef}"`, 'run /deck cards to list archived missions, or omit resumeFrom to start fresh')
@@ -356,6 +347,7 @@ export function createTools(
         goal = card.goal
         acceptance = [...card.acceptance]
         resumedFrom = card.id
+        resumedPlan = card.plan ?? null
       } else {
         goal = textArg(input.goal, 'goal', GOAL_MAX)
         if (!Array.isArray(input.acceptance)) fail('BAD_ARGUMENT', 'acceptance must be an array of strings', 'pass acceptance as an array of 1-12 strings, or resumeFrom')
@@ -391,6 +383,19 @@ export function createTools(
           if (states.some((state) => state.id === id)) break
         }
         if (!states.some((state) => state.id === id)) fail('ID_COLLISION', 'could not allocate a unique mission id', 'retry mission_start')
+        // A resumed card carries its plan: restore it as a recorded plan under the same
+        // lock as the start event, with a fresh planId and no evidence carried over.
+        if (resumedPlan !== null && resumedPlan.steps.length > 0) {
+          await append(sessionId, {
+            kind: 'mission/plan',
+            missionId: id,
+            planId: 1,
+            steps: resumedPlan.steps,
+            basis: resumedPlan.basis,
+            recorded: true,
+          })
+          states = await readStates(sessionId)
+        }
         return encodeSnapshot(snapshotOf(states, await head(exec), now().toISOString(), policy()))
       })
     },
@@ -400,8 +405,8 @@ export function createTools(
     name: 'mission_plan',
     description:
       'Submit a short plan for the open mission: ordered steps plus `basis`, quoted verbatim from the goal. '
-      + 'With the plan gate on, mission_evidence and mission_close(delivered) refuse until the user approves it with /deck approve. '
-      + 'With the gate off, the plan is recorded only. A plan can be resubmitted while it is pending or rejected; an approved plan is locked. '
+      + 'The plan is recorded only: it never blocks mission_evidence or mission_close, and approval (when wanted) belongs to DSH plan-mode (`/plan`). '
+      + 'A plan can be resubmitted at any time; the newest plan replaces the previous one, including an old approved plan. '
       + 'Returns the card snapshot (JSON).',
     parameters: {
       type: 'object',
@@ -459,9 +464,6 @@ export function createTools(
           if (states.length === 0) fail('NO_MISSION', 'no mission in this conversation', 'call mission_start first')
           fail('MISSION_CLOSED', `mission ${states[states.length - 1]!.id} is closed`, 'call mission_start to open a new one')
         }
-        if (open.plan?.status === 'approved') {
-          fail('PLAN_LOCKED', `plan #${open.plan.planId} is approved and cannot be replaced`, 'close the mission or open a new one')
-        }
         if (!normalize(open.goal).includes(basisNorm)) {
           fail('BASIS_NOT_IN_GOAL', 'basis must quote the goal verbatim', 'copy the relevant words from the mission goal into basis')
         }
@@ -472,7 +474,7 @@ export function createTools(
           planId,
           steps,
           basis,
-          recorded: gate() !== 'user',
+          recorded: true,
         })
         const next = await readStates(sessionId)
         return encodeSnapshot(snapshotOf(next, await head(exec), now().toISOString(), policy()))
@@ -564,7 +566,6 @@ export function createTools(
         if (states.length === 0) fail('NO_MISSION', 'no mission in this conversation', 'call mission_start first')
         fail('MISSION_CLOSED', `mission ${states[states.length - 1]!.id} is closed`, 'call mission_start to open a new one')
       }
-      requirePlan(open)
 
       if (input.acceptance !== undefined && !Array.isArray(input.acceptance)) {
         fail('BAD_ARGUMENT', 'acceptance must be an array of 1-based acceptance ids', 'pass acceptance as an integer array, or omit it')
@@ -618,7 +619,7 @@ export function createTools(
     description:
       'Ask an independent reviewer subagent to judge the open mission against its frozen goal and evidence. '
       + 'Requires every criterion to be covered by fresh measured evidence. The reviewer is started with a fixed read-only brief and answers through mission_verdict; '
-      + 'with the review gate on, mission_close(delivered) needs a fresh pass verdict. Returns the card snapshot (JSON).',
+      + 'with review: required, mission_close(delivered) needs a fresh pass verdict. Returns the card snapshot (JSON).',
     parameters: { type: 'object', additionalProperties: false, properties: {} },
     output: textOutput,
     async execute(_args, exec): Promise<string> {
@@ -794,7 +795,8 @@ export function createTools(
     name: 'mission_close',
     description:
       'Close the open mission with an outcome. `delivered` is refused unless every acceptance criterion is covered by fresh measured evidence; '
-      + 'use `partial` (some criteria unmet) or `abandoned` (stopped) and say why in `summary`. After closing, mission_start opens the next mission. '
+      + 'use `partial` (some criteria unmet) or `abandoned` (stopped) and say why in `summary`. The close freezes the covered/total counts for history. '
+      + 'After closing, mission_start opens the next mission. '
       + 'Returns the closed card snapshot (JSON).',
     parameters: {
       type: 'object',
@@ -840,7 +842,6 @@ export function createTools(
             'record fresh measured evidence for those ids, or close with outcome partial or abandoned',
           )
         }
-        requirePlan(open)
         if (reviewRequired()) {
           const digest = digestOf(snapshot)
           if (open.verdict === null) {
@@ -886,12 +887,19 @@ export function createTools(
         }
       }
 
+      // Freeze coverage at close time: a later HEAD move must not rewrite the history
+      // row, and the archive row records the same numbers the close event carries.
+      const closeCovered = snapshot.acceptance.filter((item) => item.covered).length
+      const closeTotal = snapshot.acceptance.length
+
       await append(sessionId, {
         kind: 'mission/closed',
         missionId: open.id,
         outcome: outcome as MissionOutcome,
         ...summary === null ? {} : { summary },
         ...acceptedBy === undefined ? {} : { acceptedBy },
+        covered: closeCovered,
+        total: closeTotal,
       })
       // No reviewer may record a verdict for a mission that is already closed; drop
       // the pending mapping instead of leaving it to fail later with MISSION_CLOSED.
@@ -899,7 +907,7 @@ export function createTools(
       const next = await readStates(sessionId)
       const finalSnapshot = snapshotOf(next, currentHead, now().toISOString(), policy())
       try {
-        const cwd = await (options.cwd?.(exec) ?? Promise.resolve(null)).catch(() => null)
+        const cwd = await cwdFrom(exec)
         await writeCard(store, {
           id: open.id,
           goal: open.goal,
@@ -909,9 +917,15 @@ export function createTools(
           closedAt: finalSnapshot.updatedAt,
           cwd,
           sessionId,
-          covered: finalSnapshot.acceptance.filter((item) => item.covered).length,
-          total: finalSnapshot.acceptance.length,
+          covered: closeCovered,
+          total: closeTotal,
           resumedFrom: open.resumedFrom,
+          plan: open.plan === null
+            ? null
+            : {
+                steps: open.plan.steps.map((step) => ({ id: step.id, text: step.text })),
+                basis: open.plan.basis,
+              },
         }, formatMarkdown(finalSnapshot))
       } catch (error) {
         // Archiving is a convenience; the journal already holds the card.

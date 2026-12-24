@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Mission Deck",
-    "description": "A session-level mission card: freeze acceptance criteria, record one receipt per delivery (measured vs self-report), mark evidence stale when HEAD moves, and refuse 'delivered' without fresh proof. Four tools, /deck, and a read-only sidebar panel.",
+    "description": "A session-level mission card: freeze acceptance criteria, record one receipt per delivery (measured vs self-report), auto-bind fresh evidence to HEAD, mark missing/unknown fingerprints unverifiable, go stale when HEAD moves, keep a recorded plan that carries through resume, and refuse 'delivered' without fresh proof. Seven tools, /deck, and a read-only sidebar panel.",
     "detail": "docs/DETAIL.md"
   }
 }

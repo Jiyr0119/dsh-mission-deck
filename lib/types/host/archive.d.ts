@@ -1,4 +1,14 @@
 import type { MissionStore } from './store';
+/** A plan carried with an archived card so a resumed mission keeps its plan. */
+export interface ArchivedPlan {
+    /** Ordered steps; every id and text is a string. */
+    readonly steps: readonly {
+        readonly id: string;
+        readonly text: string;
+    }[];
+    /** The part of the goal the plan serves, quoted verbatim. */
+    readonly basis: string;
+}
 /** One archived card row. */
 export interface CardEntry {
     /** Mission id. */
@@ -23,6 +33,8 @@ export interface CardEntry {
     readonly total: number;
     /** Mission id this one was resumed from, or null. */
     readonly resumedFrom: string | null;
+    /** Plan recorded at close time; null when the mission had none (or for old rows). */
+    readonly plan?: ArchivedPlan | null;
 }
 /** Most cards the index keeps. */
 export declare const CARD_INDEX_LIMIT = 100;

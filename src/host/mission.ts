@@ -66,6 +66,10 @@ export interface MissionState {
   readonly outcome: MissionOutcome | null
   /** Closing summary, or null. */
   readonly summary: string | null
+  /** Criteria covered at close time, frozen by the close event; null for old logs. */
+  readonly closedCovered: number | null
+  /** Total criteria at close time, frozen by the close event; null for old logs. */
+  readonly closedTotal: number | null
   /** Optional plan for this mission, or null. */
   readonly plan: PlanState | null
   /** Who accepted a delivered close, or null. */
@@ -113,7 +117,7 @@ export interface PlanState {
   readonly steps: readonly PlanStepState[]
   /** Quoted basis from the user's goal. */
   readonly basis: string
-  /** pending = waiting for the user; recorded = gate off; approved / rejected. */
+  /** recorded = plan only (v0.8); pending / approved / rejected survive for old journals. */
   readonly status: 'pending' | 'recorded' | 'approved' | 'rejected'
   /** ISO-8601 submission time. */
   readonly submittedAt: string
@@ -124,6 +128,11 @@ const SHA = /^[0-9a-f]{7,40}$/iu
 
 /** Outcomes accepted from a journal; anything else is ignored. */
 const OUTCOMES: readonly string[] = ['delivered', 'partial', 'abandoned']
+
+/** A close-time count from a journal, or null when missing or malformed. */
+function frozenCountOf(value: unknown): number | null {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 0 ? value : null
+}
 
 /**
  * Whether one evidence record is stale against the current HEAD.
@@ -156,6 +165,8 @@ interface MissionBuilder {
   closedAt: string | null
   outcome: MissionOutcome | null
   summary: string | null
+  closedCovered: number | null
+  closedTotal: number | null
   plan: PlanState | null
   acceptedBy: 'user' | 'auto' | null
   resumedFrom: string | null
@@ -191,6 +202,8 @@ export function replayAll(events: readonly JournalEvent[]): MissionState[] {
         closedAt: null,
         outcome: null,
         summary: null,
+        closedCovered: null,
+        closedTotal: null,
         plan: null,
         acceptedBy: null,
         resumedFrom: typeof event.resumedFrom === 'string' && event.resumedFrom.trim() !== '' ? event.resumedFrom : null,
@@ -242,7 +255,6 @@ export function replayAll(events: readonly JournalEvent[]): MissionState[] {
 
     if (event.kind === 'mission/plan') {
       if (target.closed) continue
-      if (target.plan?.status === 'approved') continue
       const planId = event.planId
       const stepsRaw = event.steps
       if (typeof planId !== 'number' || !Number.isInteger(planId) || !Array.isArray(stepsRaw)) continue
@@ -267,6 +279,8 @@ export function replayAll(events: readonly JournalEvent[]): MissionState[] {
 
     if (event.kind === 'mission/plan-approved' || event.kind === 'mission/plan-rejected') {
       if (target.closed) continue
+      // Compatibility only: v0.8 never writes these, but an old journal may still carry
+      // a pending plan decided by /deck approve or /deck reject.
       const plan = target.plan
       if (plan === null || plan.status !== 'pending' || plan.planId !== event.planId) continue
       target.plan = { ...plan, status: event.kind === 'mission/plan-approved' ? 'approved' : 'rejected' }
@@ -317,6 +331,8 @@ export function replayAll(events: readonly JournalEvent[]): MissionState[] {
       const outcome = event.outcome
       target.outcome = typeof outcome === 'string' && OUTCOMES.includes(outcome) ? (outcome as MissionOutcome) : 'partial'
       target.summary = typeof event.summary === 'string' && event.summary.trim() !== '' ? event.summary.trim() : null
+      target.closedCovered = frozenCountOf(event.covered)
+      target.closedTotal = frozenCountOf(event.total)
       const acceptedBy = event.acceptedBy
       target.acceptedBy = acceptedBy === 'user' || acceptedBy === 'auto' ? acceptedBy : null
       if (latestOpen === target) latestOpen = null
@@ -435,10 +451,25 @@ function cardFields(state: MissionState, head: string | null): {
  * Project one mission into its history row.
  * @param state - replayed mission state.
  * @param head - current HEAD sha, or null.
- * @returns the summary row.
+ * @returns the summary row. A closed mission reports the coverage frozen by its close
+ *   event, so moving HEAD later never rewrites history; old journals without frozen
+ *   counts fall back to the current calculation.
  */
-function summaryOf(state: MissionState, head: string | null): MissionSummary {
+export function summaryOf(state: MissionState, head: string | null): MissionSummary {
   const fields = cardFields(state, head)
+  // Trust frozen counts only as a consistent pair tied to this mission's acceptance
+  // list; a malformed old/tampered close event must not produce "9/2".
+  const frozenTotal = state.closed && state.closedTotal !== null && state.closedTotal === state.acceptance.length
+    ? state.closedTotal
+    : null
+  const frozenCovered = frozenTotal !== null
+    && state.closedCovered !== null
+    && state.closedCovered >= 0
+    && state.closedCovered <= frozenTotal
+    ? state.closedCovered
+    : null
+  const total = frozenTotal ?? state.acceptance.length
+  const covered = frozenCovered ?? fields.covered
   return {
     id: state.id,
     goal: state.goal,
@@ -446,8 +477,8 @@ function summaryOf(state: MissionState, head: string | null): MissionSummary {
     closed: state.closed,
     createdAt: state.createdAt,
     closedAt: state.closedAt,
-    covered: fields.covered,
-    total: state.acceptance.length,
+    covered,
+    total,
   }
 }
 
@@ -459,7 +490,7 @@ function summaryOf(state: MissionState, head: string | null): MissionSummary {
  * @param states - replayed missions, oldest first.
  * @param head - current HEAD sha, or null.
  * @param now - ISO-8601 timestamp used when state has no activity yet.
- * @param policy - close gates in effect; defaults to no gates (`DEFAULT_CLOSE_POLICY`).
+ * @param policy - close checks in effect; defaults to `DEFAULT_CLOSE_POLICY`.
  * @returns the snapshot both the tool result and the card render.
  */
 export function snapshotOf(
@@ -502,11 +533,11 @@ export function snapshotOf(
   const digest = digestOfFields(fields.acceptance, fields.evidence)
   const allCovered = fields.acceptance.length > 0 && fields.acceptance.every((item) => item.covered)
   // Mirrors the checks mission_close(delivered) performs, so the card never claims a
-  // delivery is ready when a configured gate would refuse it. Acceptance by the user
-  // always needs the interactive prompt, so it is never "closeable" on the card.
+  // delivery is ready when a configured check would refuse it. Acceptance by the user
+  // always needs the interactive prompt, so it is never "closeable" on the card. A
+  // plan is a record only and never blocks close.
   const canClose = !chosen.closed
     && allCovered
-    && (policy.gate !== 'user' || chosen.plan?.status === 'approved')
     && (policy.review !== 'required' || (chosen.verdict !== null && chosen.verdict.status === 'pass' && chosen.verdict.digest === digest))
     && policy.acceptance !== 'user'
 

@@ -73,4 +73,58 @@ describe('card archive', () => {
     expect(await readCards(store)).toEqual([])
     expect(await findCard(store, 'last')).toBeNull()
   })
+
+  it('writes and reads the plan with the card, and old rows without one read back as null', async () => {
+    const store = await tempStore()
+    const plan = {
+      steps: [{ id: 's1', text: '量基线' }, { id: 's2', text: '改索引' }],
+      basis: '把搜索延迟降到 200ms 内',
+    }
+    await writeCard(store, entry('m-plan', { plan }), '#\n')
+    const cards = await readCards(store)
+    expect(cards[0]?.plan).toEqual(plan)
+
+    // A pre-v0.8 index row has no plan field at all.
+    const file = cardsIndexFile(store)
+    const raw = JSON.parse(await readFile(file, 'utf8')) as Record<string, unknown>[]
+    raw.push({
+      id: 'm-old', goal: 'old goal', acceptance: ['one'], outcome: 'partial', summary: null,
+      closedAt: '2026-12-01T00:00:00.000Z', cwd: null, sessionId: 's0', covered: 0, total: 1, resumedFrom: null,
+    })
+    await writeFile(file, JSON.stringify(raw))
+    const reread = await readCards(store)
+    expect(reread.find((card) => card.id === 'm-old')).toMatchObject({ goal: 'old goal', plan: null })
+    expect(reread.find((card) => card.id === 'm-plan')?.plan).toEqual(plan)
+  })
+
+  it('parses a malformed plan as null without dropping the card', async () => {
+    const store = await tempStore()
+    await writeCard(store, entry('m-1'), '#\n')
+    const file = cardsIndexFile(store)
+    const raw = JSON.parse(await readFile(file, 'utf8')) as Record<string, unknown>[]
+    const malformed: unknown[] = [
+      'not-an-object',
+      null,
+      [],
+      { steps: 'nope', basis: 'g' },
+      { steps: [{ id: 's1', text: 'ok' }] },
+      { steps: [{ id: 1, text: 'x' }], basis: 'g' },
+      { steps: [{ id: 's1' }], basis: 'g' },
+      { steps: [{ id: 's1', text: 'x' }], basis: 42 },
+    ]
+    raw[0] = { ...raw[0], plan: malformed[0] }
+    for (const [index, plan] of malformed.entries()) {
+      raw.push({
+        id: `m-bad-${index}`, goal: 'g', acceptance: ['one'], outcome: 'partial', summary: null,
+        closedAt: '2026-12-01T00:00:00.000Z', cwd: null, sessionId: 's0', covered: 0, total: 1, resumedFrom: null,
+        plan,
+      })
+    }
+    await writeFile(file, JSON.stringify(raw))
+    const cards = await readCards(store)
+    expect(cards.find((card) => card.id === 'm-1')?.plan).toBeNull()
+    for (let index = 0; index < malformed.length; index += 1) {
+      expect(cards.find((card) => card.id === `m-bad-${index}`)?.plan).toBeNull()
+    }
+  })
 })

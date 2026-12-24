@@ -10,9 +10,11 @@ import { createTools, headOf, type MissionTool } from '../src/host/tools'
 
 /** Arguments every `snapshotOf` call in this file was made with. */
 const snapshotCalls = vi.hoisted(() => [] as unknown[][])
+/** Arguments every `summaryOf` call in this file was made with. */
+const summaryCalls = vi.hoisted(() => [] as unknown[][])
 
-// Wrap the real projection so the policy-threading tests can inspect the fourth argument
-// without changing any behaviour.
+// Wrap the real projections so the close-policy and list tests can inspect what the
+// command asks of them without changing any behaviour.
 vi.mock('../src/host/mission', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../src/host/mission')>()
   return {
@@ -20,6 +22,10 @@ vi.mock('../src/host/mission', async (importOriginal) => {
     snapshotOf: (...args: unknown[]) => {
       snapshotCalls.push(args)
       return actual.snapshotOf(...(args as Parameters<typeof actual.snapshotOf>))
+    },
+    summaryOf: (...args: unknown[]) => {
+      summaryCalls.push(args)
+      return actual.summaryOf(...(args as Parameters<typeof actual.summaryOf>))
     },
   }
 })
@@ -71,10 +77,10 @@ class SlowReadStore extends MissionStore {
   }
 }
 
-/** A session with one open mission and a pending plan #1 on the given journal. */
-async function withPendingPlan(store: MissionStore): Promise<void> {
+/** A session with one open mission and a plan #1 (#1 steps: 量基线 / 改索引). */
+async function withPlan(store: MissionStore, recorded = true): Promise<void> {
   await store.append('s1', { v: 1, at: '2026-12-22T00:00:00.000Z', kind: 'mission/started', missionId: 'm-1', goal: '把搜索延迟降到 200ms 内', acceptance: ['one'] })
-  await store.append('s1', { v: 1, at: '2026-12-22T00:00:01.000Z', kind: 'mission/plan', missionId: 'm-1', planId: 1, steps: [{ id: 's1', text: '量基线' }, { id: 's2', text: '改索引' }], basis: '搜索延迟', recorded: false })
+  await store.append('s1', { v: 1, at: '2026-12-22T00:00:01.000Z', kind: 'mission/plan', missionId: 'm-1', planId: 1, steps: [{ id: 's1', text: '量基线' }, { id: 's2', text: '改索引' }], basis: '搜索延迟', recorded })
 }
 
 /** Look up one tool by name, failing loudly when the set changed. */
@@ -84,7 +90,16 @@ function toolNamed(tools: readonly MissionTool[], name: string): MissionTool {
   return found
 }
 
+/** The mission snapshot the tools see for one conversation, parsed from mission_status. */
+async function missionSnapshot(store: MissionStore, sessionId: string): Promise<Record<string, unknown>> {
+  const tools = createTools(store, {}, { head: async () => null, cwd: async () => null })
+  const raw = await toolNamed(tools, 'mission_status').execute({}, { agent: { id: sessionId } })
+  return JSON.parse(raw) as Record<string, unknown>
+}
+
 afterEach(async () => {
+  snapshotCalls.length = 0
+  summaryCalls.length = 0
   await Promise.all(dirs.splice(0).map((dir) => rm(dir, { recursive: true, force: true })))
 })
 
@@ -94,7 +109,23 @@ describe('/deck', () => {
     const result = await command.handler({ agent: { id: 's1' }, rawInput: '' })
     expect(result.kind).toBe('success')
     expect(result.text).toContain('/deck status')
+    expect(result.text).toContain('/deck plan')
+    expect(result.text).toContain('/deck resume')
     expect(result.text).toContain('mission_start')
+  })
+
+  it('no longer advertises plan approval in help, hint or description', async () => {
+    const command = createDeckCommand(await tempStore())
+    const help = await command.handler({ agent: { id: 's1' }, rawInput: 'help' })
+    expect(help.kind).toBe('success')
+    for (const text of [help.text, command.input.hint, command.description]) {
+      expect(text).not.toContain('approve')
+      expect(text).not.toContain('reject')
+      expect(text).not.toContain('门禁')
+      expect(text).not.toContain('gate')
+    }
+    expect(command.input.hint).toContain('status')
+    expect(command.input.hint).toContain('resume')
   })
 
   it('reports an empty conversation without inventing a card', async () => {
@@ -134,6 +165,89 @@ describe('/deck', () => {
   })
 })
 
+describe('/deck plan (read-only)', () => {
+  it('shows a recorded plan with its steps and basis', async () => {
+    const store = await tempStore()
+    await withPlan(store)
+    const command = createDeckCommand(store)
+
+    const shown = await command.handler({ agent: { id: 's1' }, rawInput: 'plan' })
+    expect(shown.kind).toBe('success')
+    expect(shown.text).toContain('计划 #1 · 已记录')
+    expect(shown.text).toContain('依据  搜索延迟')
+    expect(shown.text).toContain('s1. 量基线')
+    expect(shown.text).toContain('s2. 改索引')
+    expect(shown.text).not.toContain('/deck approve')
+    expect(shown.text).not.toContain('/deck reject')
+  })
+
+  it('still reads a legacy pending plan without offering approval', async () => {
+    const store = await tempStore()
+    await withPlan(store, false)
+    const command = createDeckCommand(store)
+
+    const shown = await command.handler({ agent: { id: 's1' }, rawInput: 'plan' })
+    expect(shown.kind).toBe('success')
+    expect(shown.text).toContain('计划 #1 · 待批准')
+    expect(shown.text).toContain('s1. 量基线')
+    expect(shown.text).not.toContain('/deck approve')
+    expect(shown.text).not.toContain('/deck reject')
+  })
+
+  it('explains a mission without a plan and a conversation without a mission', async () => {
+    const store = await tempStore()
+    await store.append('s1', { v: 1, at: '2026-12-22T00:00:00.000Z', kind: 'mission/started', missionId: 'm-1', goal: 'g', acceptance: ['one'] })
+    const command = createDeckCommand(store)
+    const noPlan = await command.handler({ agent: { id: 's1' }, rawInput: 'plan' })
+    expect(noPlan.kind).toBe('success')
+    expect(noPlan.text).toContain('还没有提交计划')
+
+    const empty = createDeckCommand(await tempStore())
+    const noMission = await empty.handler({ agent: { id: 's1' }, rawInput: 'plan' })
+    expect(noMission.kind).toBe('error')
+    expect(noMission.text).toContain('没有进行中的任务')
+  })
+})
+
+describe('/deck removed approval commands', () => {
+  it.each(['approve', 'approve 1', 'reject', 'reject 1'])('treats "%s" as an unknown subcommand with usage', async (rawInput) => {
+    const store = await tempStore()
+    await withPlan(store)
+    const command = createDeckCommand(store)
+
+    const result = await command.handler({ agent: { id: 's1' }, rawInput })
+    expect(result.kind).toBe('error')
+    expect(result.text).toContain(`未知子命令：${rawInput}`)
+    // The error carries the full usage, which no longer has an approve/reject row.
+    expect(result.text).toContain('/deck status')
+    expect(result.text).toContain('/deck plan')
+    expect(result.text).toContain('/deck resume')
+    expect(result.text).not.toContain('/deck approve')
+    expect(result.text).not.toContain('/deck reject')
+
+    // Nothing was decided or written: the plan stays a recorded record.
+    const { events } = await store.read('s1')
+    expect(events.some((event) => event.kind === 'mission/plan-approved' || event.kind === 'mission/plan-rejected')).toBe(false)
+    const shown = await command.handler({ agent: { id: 's1' }, rawInput: 'plan' })
+    expect(shown.text).toContain('已记录')
+  })
+
+  it('does not decide a legacy pending plan either', async () => {
+    const store = await tempStore()
+    await withPlan(store, false)
+    const command = createDeckCommand(store)
+
+    const result = await command.handler({ agent: { id: 's1' }, rawInput: 'approve 1' })
+    expect(result.kind).toBe('error')
+    expect(result.text).toContain('未知子命令：approve 1')
+
+    const shown = await command.handler({ agent: { id: 's1' }, rawInput: 'plan' })
+    expect(shown.text).toContain('待批准')
+    const { events } = await store.read('s1')
+    expect(events.some((event) => event.kind === 'mission/plan-approved' || event.kind === 'mission/plan-rejected')).toBe(false)
+  })
+})
+
 describe('/deck list and export', () => {
   it('lists closed missions and exports Markdown from the same journal', async () => {
     const store = await tempStore()
@@ -145,6 +259,8 @@ describe('/deck list and export', () => {
     expect(list.kind).toBe('success')
     expect(list.text).toContain('部分交付')
     expect(list.text).toContain('first goal')
+    // An old close event without frozen counts falls back to the live calculation.
+    expect(list.text).toContain('m-1  部分交付  0/1  first goal')
 
     const exported = await command.handler({ agent: { id: 's1' }, rawInput: 'export' })
     expect(exported.kind).toBe('success')
@@ -155,50 +271,77 @@ describe('/deck list and export', () => {
   })
 })
 
-describe('/deck plan approval', () => {
-  it('shows the pending plan and approves it', async () => {
+describe('/deck list close-time coverage', () => {
+  it('keeps the close-time covered/total after HEAD moves and computes every row with summaryOf', async () => {
     const store = await tempStore()
-    await withPendingPlan(store)
-    const command = createDeckCommand(store)
+    await store.append('s1', { v: 1, at: '2026-12-18T00:00:00.000Z', kind: 'mission/started', missionId: 'm-1', goal: '冻结口径', acceptance: ['one', 'two'] })
+    await store.append('s1', {
+      v: 1,
+      at: '2026-12-18T00:00:01.000Z',
+      kind: 'mission/evidence',
+      missionId: 'm-1',
+      evidence: { kind: 'test', ref: 'run_full', tip: 'aaaaaaaa', acceptance: [1, 2] },
+    })
+    // At close time both criteria were covered; the close event freezes 2/2.
+    await store.append('s1', {
+      v: 1,
+      at: '2026-12-18T00:00:02.000Z',
+      kind: 'mission/closed',
+      missionId: 'm-1',
+      outcome: 'delivered',
+      summary: 'done',
+      covered: 2,
+      total: 2,
+    })
+    let head = 'aaaaaaaa'
+    const command = createDeckCommand(store, { head: async () => head })
 
-    const shown = await command.handler({ agent: { id: 's1' }, rawInput: 'plan' })
-    expect(shown.text).toContain('计划 #1')
-    expect(shown.text).toContain('待批准')
-    expect(shown.text).toContain('量基线')
+    const before = await command.handler({ agent: { id: 's1' }, rawInput: 'list' })
+    expect(before.kind).toBe('success')
+    expect(before.text).toContain('m-1  已交付  2/2  冻结口径')
+    // list reads one summary per mission and never projects a snapshot.
+    expect(snapshotCalls).toHaveLength(0)
+    expect(summaryCalls).toHaveLength(1)
+    expect(summaryCalls[0]?.[1]).toBe('aaaaaaaa')
 
-    const approved = await command.handler({ agent: { id: 's1' }, rawInput: 'approve' })
-    expect(approved.kind).toBe('success')
-    expect(approved.text).toContain('已批准计划 #1')
+    // A new commit moves HEAD: live coverage would now be 0/2, but the list keeps 2/2.
+    head = 'bbbbbbbb'
+    const after = await command.handler({ agent: { id: 's1' }, rawInput: 'list' })
+    expect(after.kind).toBe('success')
+    expect(after.text).toContain('m-1  已交付  2/2  冻结口径')
+    expect(snapshotCalls).toHaveLength(0)
+    expect(summaryCalls).toHaveLength(2)
+    expect(summaryCalls[1]?.[1]).toBe('bbbbbbbb')
 
-    const again = await command.handler({ agent: { id: 's1' }, rawInput: 'plan' })
-    expect(again.text).toContain('已批准')
+    // Sanity: `/deck status` recomputes live coverage against the moved HEAD (0/2),
+    // which is exactly what the list no longer does for a closed mission.
+    const live = await command.handler({ agent: { id: 's1' }, rawInput: 'status' })
+    expect(live.kind).toBe('success')
+    expect(live.text).toContain('验收  0/2')
   })
 
-  it('rejects a pending plan and lets a new one be submitted', async () => {
+  it('falls back to the live computation for old close events without frozen counts', async () => {
     const store = await tempStore()
-    await withPendingPlan(store)
-    const command = createDeckCommand(store)
-    const rejected = await command.handler({ agent: { id: 's1' }, rawInput: 'reject 1' })
-    expect(rejected.kind).toBe('success')
-    expect(rejected.text).toContain('已驳回计划 #1')
-    await store.append('s1', { v: 1, at: '2026-12-22T00:00:02.000Z', kind: 'mission/plan', missionId: 'm-1', planId: 2, steps: [{ id: 's1', text: '换方案' }], basis: '搜索延迟', recorded: false })
-    const shown = await command.handler({ agent: { id: 's1' }, rawInput: 'plan' })
-    expect(shown.text).toContain('计划 #2')
-    expect(shown.text).toContain('待批准')
-  })
+    await store.append('s1', { v: 1, at: '2026-12-18T00:00:00.000Z', kind: 'mission/started', missionId: 'm-1', goal: '旧日志', acceptance: ['one', 'two'] })
+    await store.append('s1', {
+      v: 1,
+      at: '2026-12-18T00:00:01.000Z',
+      kind: 'mission/evidence',
+      missionId: 'm-1',
+      evidence: { kind: 'test', ref: 'run_one', tip: 'aaaaaaaa', acceptance: [1] },
+    })
+    await store.append('s1', { v: 1, at: '2026-12-18T00:00:02.000Z', kind: 'mission/closed', missionId: 'm-1', outcome: 'partial', summary: 'half' })
 
-  it('refuses approve for a plan id that is not current, and for a recorded plan', async () => {
-    const store = await tempStore()
-    await withPendingPlan(store)
-    const command = createDeckCommand(store)
-    const wrong = await command.handler({ agent: { id: 's1' }, rawInput: 'approve 9' })
-    expect(wrong.kind).toBe('error')
-    expect(wrong.text).toContain('当前计划是 #1')
-    await store.append('s2', { v: 1, at: '2026-12-22T00:00:00.000Z', kind: 'mission/started', missionId: 'm-2', goal: 'g', acceptance: ['one'] })
-    await store.append('s2', { v: 1, at: '2026-12-22T00:00:01.000Z', kind: 'mission/plan', missionId: 'm-2', planId: 1, steps: [{ id: 's1', text: 'x' }], basis: 'g', recorded: true })
-    const recorded = await command.handler({ agent: { id: 's2' }, rawInput: 'approve' })
-    expect(recorded.kind).toBe('error')
-    expect(recorded.text).toContain('gate: off')
+    const moved = createDeckCommand(store, { head: async () => 'bbbbbbbb' })
+    const stale = await moved.handler({ agent: { id: 's1' }, rawInput: 'list' })
+    expect(stale.kind).toBe('success')
+    expect(stale.text).toContain('m-1  部分交付  0/2  旧日志')
+
+    // Against the matching HEAD the same fallback computes 1/2 instead.
+    const matching = createDeckCommand(store, { head: async () => 'aaaaaaaa' })
+    const fresh = await matching.handler({ agent: { id: 's1' }, rawInput: 'list' })
+    expect(fresh.kind).toBe('success')
+    expect(fresh.text).toContain('m-1  部分交付  1/2  旧日志')
   })
 })
 
@@ -220,14 +363,78 @@ describe('/deck cards and resume', () => {
     const resumed = await command.handler({ agent: { id: 's2' }, rawInput: 'resume last' })
     expect(resumed.kind).toBe('success')
     expect(resumed.text).toContain('已从 m-old 续接为')
+    // An old card without a plan restores no plan and writes only the start event.
+    expect((await store.read('s2')).events.map((event) => event.kind)).toEqual(['mission/started'])
+    expect(resumed.text).not.toContain('计划')
+
     const status = await command.handler({ agent: { id: 's2' }, rawInput: 'status' })
     expect(status.text).toContain('上次的任务')
     expect(status.text).toContain('续接')
     expect(status.text).toContain('验收  0/2')
 
+    const plan = await command.handler({ agent: { id: 's2' }, rawInput: 'plan' })
+    expect(plan.kind).toBe('success')
+    expect(plan.text).toContain('还没有提交计划')
+
     const second = await command.handler({ agent: { id: 's2' }, rawInput: 'resume m-old' })
     expect(second.kind).toBe('error')
     expect(second.text).toContain('进行中的任务')
+  })
+
+  it('resumes the archived plan as a recorded plan while evidence starts empty', async () => {
+    const store = await tempStore()
+    await writeCard(store, {
+      id: 'm-plan', goal: '带着计划续接', acceptance: ['alpha', 'beta'], outcome: 'partial', summary: 'half',
+      closedAt: '2026-12-22T00:00:03.000Z', cwd: '/repo', sessionId: 's1', covered: 1, total: 2, resumedFrom: null,
+      plan: { steps: [{ id: 's1', text: '量基线' }, { id: 's2', text: '改索引' }], basis: '带着计划续接' },
+    }, '# card\n')
+    const command = createDeckCommand(store, { head: async () => null })
+
+    const resumed = await command.handler({ agent: { id: 's2' }, rawInput: 'resume last' })
+    expect(resumed.kind).toBe('success')
+    expect(resumed.text).toContain('已从 m-plan 续接为')
+    expect(resumed.text).toContain('计划 2 步已带入')
+
+    // Journal order: the start event, then one recorded plan for the new mission.
+    const { events } = await store.read('s2')
+    expect(events.map((event) => event.kind)).toEqual(['mission/started', 'mission/plan'])
+    const started = events[0]!
+    expect(started).toMatchObject({ goal: '带着计划续接', acceptance: ['alpha', 'beta'], resumedFrom: 'm-plan' })
+    expect(events[1]).toMatchObject({
+      missionId: started.missionId,
+      planId: 1,
+      steps: [{ id: 's1', text: '量基线' }, { id: 's2', text: '改索引' }],
+      basis: '带着计划续接',
+      recorded: true,
+    })
+
+    // `/deck plan` shows the restored steps and basis.
+    const shown = await command.handler({ agent: { id: 's2' }, rawInput: 'plan' })
+    expect(shown.kind).toBe('success')
+    expect(shown.text).toContain('计划 #1 · 已记录')
+    expect(shown.text).toContain('依据  带着计划续接')
+    expect(shown.text).toContain('s1. 量基线')
+    expect(shown.text).toContain('s2. 改索引')
+
+    // The mission snapshot sees the plan, 0/2 acceptance and zero evidence.
+    const snapshot = await missionSnapshot(store, 's2')
+    expect(snapshot.resumedFrom).toBe('m-plan')
+    expect(snapshot.plan).toMatchObject({
+      planId: 1,
+      status: 'recorded',
+      basis: '带着计划续接',
+      steps: [{ id: 's1', text: '量基线' }, { id: 's2', text: '改索引' }],
+    })
+    expect(snapshot.acceptance).toHaveLength(2)
+    expect((snapshot.acceptance as { covered: boolean }[]).every((item) => !item.covered)).toBe(true)
+    expect(snapshot.evidence).toEqual([])
+    expect(snapshot.counts).toMatchObject({ evidence: 0, measured: 0, self: 0, stale: 0, unverifiable: 0 })
+
+    // `/deck status` shows the plan line and 0/2.
+    const status = await command.handler({ agent: { id: 's2' }, rawInput: 'status' })
+    expect(status.kind).toBe('success')
+    expect(status.text).toContain('验收  0/2')
+    expect(status.text).toContain('计划  #1 · 已记录 · 2 步')
   })
 
   it('reports an empty archive and an unknown reference', async () => {
@@ -238,6 +445,28 @@ describe('/deck cards and resume', () => {
     const missing = await command.handler({ agent: { id: 's2' }, rawInput: 'resume m-ghost' })
     expect(missing.kind).toBe('error')
     expect(missing.text).toContain('没有找到任务卡')
+  })
+
+  it('refuses an archived card with no criteria or more criteria than this profile allows', async () => {
+    const store = await tempStore()
+    await writeCard(store, {
+      id: 'm-empty', goal: '坏卡', acceptance: [], outcome: 'partial', summary: null,
+      closedAt: '2026-12-22T00:00:01.000Z', cwd: null, sessionId: 's1', covered: 0, total: 0, resumedFrom: null,
+    }, '# card\n')
+    const command = createDeckCommand(store)
+    const empty = await command.handler({ agent: { id: 's2' }, rawInput: 'resume m-empty' })
+    expect(empty.kind).toBe('error')
+    expect(empty.text).toContain('没有验收标准')
+
+    await writeCard(store, {
+      id: 'm-too-many', goal: '大卡', acceptance: ['a', 'b'], outcome: 'partial', summary: null,
+      closedAt: '2026-12-22T00:00:02.000Z', cwd: null, sessionId: 's1', covered: 1, total: 2, resumedFrom: null,
+    }, '# card\n')
+    const limited = createDeckCommand(store, { maxAcceptance: () => 1 })
+    const tooMany = await limited.handler({ agent: { id: 's3' }, rawInput: 'resume m-too-many' })
+    expect(tooMany.kind).toBe('error')
+    expect(tooMany.text).toContain('最多允许 1 条')
+    expect((await store.read('s3')).events).toHaveLength(0)
   })
 
   it('resume last prefers the card archived from the session cwd over a newer card elsewhere', async () => {
@@ -311,6 +540,58 @@ describe('/deck session working directory', () => {
     expect(movedList.text).toContain('0/2')
   })
 
+  it('awaits an async cwdOf for HEAD, findCard and the invocation agent', async () => {
+    const store = await tempStore()
+    const repo = await tempRepo()
+    const elsewhere = await tempDir('mission-deck-command-elsewhere-')
+    const seen: { sessionId: string; agent: unknown }[] = []
+    const tools = createTools(store, {}, { cwd: async () => repo.dir })
+    const exec = { agent: { id: 's-async' } }
+    await toolNamed(tools, 'mission_start').execute({ goal: '异步 cwd', acceptance: ['one', 'two'] }, exec)
+    await toolNamed(tools, 'mission_evidence').execute({ kind: 'test', ref: 'run_async', tip: repo.head, acceptance: [1] }, exec)
+
+    const command = createDeckCommand(store, {
+      cwdOf: async (sessionId, agent) => {
+        seen.push({ sessionId, agent })
+        // A little latency: a caller that forgot to await would treat the Promise as a cwd.
+        await new Promise<void>((resolve) => setTimeout(resolve, 5))
+        return repo.dir
+      },
+    })
+
+    const status = await command.handler({ agent: { id: 's-async' }, rawInput: 'status' })
+    expect(status.kind).toBe('success')
+    expect(status.text).toContain('验收  1/2')
+    expect(status.text).toContain('[run_async]')
+    expect(status.text).not.toContain('[stale]')
+    expect(seen.at(-1)).toEqual({ sessionId: 's-async', agent: { id: 's-async' } })
+
+    // list and export resolve HEAD through the awaited cwd too.
+    const listed = await command.handler({ agent: { id: 's-async' }, rawInput: 'list' })
+    expect(listed.kind).toBe('success')
+    expect(listed.text).toContain('1/2')
+    const exported = await command.handler({ agent: { id: 's-async' }, rawInput: 'export' })
+    expect(exported.kind).toBe('success')
+    expect(exported.text).toContain('✅')
+    expect(exported.text).toContain('run_async')
+
+    // resume last also matches the archive through the awaited cwd: the card from this
+    // directory wins over a newer card archived elsewhere.
+    await writeCard(store, {
+      id: 'm-in-dir', goal: '同目录的卡', acceptance: ['a'], outcome: 'delivered', summary: 'done',
+      closedAt: '2026-12-22T00:00:01.000Z', cwd: repo.dir, sessionId: 's-old', covered: 1, total: 1, resumedFrom: null,
+    }, '# in\n')
+    await writeCard(store, {
+      id: 'm-elsewhere', goal: '别处的卡', acceptance: ['b'], outcome: 'partial', summary: 'half',
+      closedAt: '2026-12-22T00:00:05.000Z', cwd: elsewhere, sessionId: 's-other', covered: 0, total: 1, resumedFrom: null,
+    }, '# out\n')
+    const resumed = await command.handler({ agent: { id: 's-resume' }, rawInput: 'resume last' })
+    expect(resumed.kind).toBe('success')
+    expect(resumed.text).toContain('已从 m-in-dir 续接为')
+    expect(seen.at(-1)).toEqual({ sessionId: 's-resume', agent: { id: 's-resume' } })
+    expect(seen).toHaveLength(4)
+  })
+
   it('marks evidence unverifiable when the session cwd has no git HEAD, never fresh coverage', async () => {
     const store = await tempStore()
     const plain = await tempDir('mission-deck-command-nogit-')
@@ -343,78 +624,40 @@ describe('/deck session working directory', () => {
 })
 
 describe('/deck journal lock', () => {
-  it('serializes concurrent /deck approve calls so only one approval event is written', async () => {
+  it('serializes concurrent /deck resume calls so only one mission is opened', async () => {
     const store = new SlowReadStore(await tempDir('mission-deck-command-lock-'))
-    await withPendingPlan(store)
+    await writeCard(store, {
+      id: 'm-old', goal: '并发续接', acceptance: ['one', 'two'], outcome: 'partial', summary: 'half',
+      closedAt: '2026-12-22T00:00:03.000Z', cwd: null, sessionId: 's1', covered: 1, total: 2, resumedFrom: null,
+    }, '# card\n')
     const command = createDeckCommand(store)
 
-    const [first, second] = await Promise.all([
-      command.handler({ agent: { id: 's1' }, rawInput: 'approve' }),
-      command.handler({ agent: { id: 's1' }, rawInput: 'approve' }),
+    const results = await Promise.all([
+      command.handler({ agent: { id: 's2' }, rawInput: 'resume last' }),
+      command.handler({ agent: { id: 's2' }, rawInput: 'resume last' }),
     ])
-    expect(first.kind).toBe('success')
-    expect(second.kind).toBe('success')
-    const texts = [first.text, second.text]
-    // One call performs the transition; the other observes the approved plan.
-    expect(texts.filter((text) => text.includes('已批准计划 #1'))).toHaveLength(1)
-    expect(texts.filter((text) => text.includes('已经批准'))).toHaveLength(1)
+    expect(results.filter((result) => result.kind === 'success')).toHaveLength(1)
+    const failures = results.filter((result) => result.kind === 'error')
+    expect(failures).toHaveLength(1)
+    expect(failures[0]?.text).toContain('进行中的任务')
 
-    const { events } = await store.read('s1')
-    const approvals = events.filter((event) => event.kind === 'mission/plan-approved')
-    expect(approvals).toHaveLength(1)
-    expect(approvals[0]).toMatchObject({ missionId: 'm-1', planId: 1 })
-  })
-
-  it('serializes /deck approve against a concurrent mission_plan resubmission', async () => {
-    const store = new SlowReadStore(await tempDir('mission-deck-command-lock-'))
-    await withPendingPlan(store)
-    const tools = createTools(store, {}, { head: async () => null, verifyTip: async (tip) => tip })
-    const planTool = toolNamed(tools, 'mission_plan')
-    const command = createDeckCommand(store)
-
-    const approval = command.handler({ agent: { id: 's1' }, rawInput: 'approve' })
-    const resubmission = planTool.execute(
-      { steps: [{ id: 's1', text: '换方案' }], basis: '搜索延迟' },
-      { agent: { id: 's1' } },
-    )
-    const [approved, resubmitted] = await Promise.allSettled([approval, resubmission])
-
-    expect(approved.status).toBe('fulfilled')
-    if (approved.status === 'fulfilled') {
-      expect(approved.value.kind).toBe('success')
-      expect(approved.value.text).toContain('已批准计划 #1')
-    }
-    // The lock makes the order deterministic: approval lands first, so the locked plan
-    // cannot be replaced and no second plan event reaches the journal.
-    expect(resubmitted.status).toBe('rejected')
-    if (resubmitted.status === 'rejected') {
-      expect(String(resubmitted.reason)).toMatch(/PLAN_LOCKED/u)
-    }
-
-    const { events } = await store.read('s1')
-    expect(events.filter((event) => event.kind === 'mission/plan')).toHaveLength(1)
-    const approvals = events.filter((event) => event.kind === 'mission/plan-approved')
-    expect(approvals).toHaveLength(1)
-    expect(approvals[0]).toMatchObject({ planId: 1 })
-    expect(events.at(-1)?.kind).toBe('mission/plan-approved')
-
-    const shown = await command.handler({ agent: { id: 's1' }, rawInput: 'plan' })
-    expect(shown.text).toContain('计划 #1')
-    expect(shown.text).toContain('已批准')
+    // The lock held read → find card → append: exactly one start event landed.
+    const { events } = await store.read('s2')
+    expect(events.map((event) => event.kind)).toEqual(['mission/started'])
   })
 })
 
 describe('/deck close policy', () => {
-  it('passes the live close policy as the fourth snapshot argument', async () => {
+  it('passes the live close policy as the fourth snapshot argument for status and export', async () => {
     const store = await tempStore()
-    await withPendingPlan(store)
-    const gated = { gate: 'user' as const, acceptance: 'user' as const, review: 'required' as const }
+    await withPlan(store)
+    const checked = { acceptance: 'user' as const, review: 'required' as const }
     let builds = 0
     const command = createDeckCommand(store, {
       head: async () => null,
       policy: () => {
         builds += 1
-        return gated
+        return checked
       },
     })
     snapshotCalls.length = 0
@@ -423,24 +666,24 @@ describe('/deck close policy', () => {
     expect(status.kind).toBe('success')
     expect(builds).toBe(1)
     expect(snapshotCalls).toHaveLength(1)
-    expect(snapshotCalls[0]?.[3]).toBe(gated)
+    expect(snapshotCalls[0]?.[3]).toBe(checked)
 
+    // `list` reads summaries rather than snapshots, so it neither calls nor needs the policy.
     const list = await command.handler({ agent: { id: 's1' }, rawInput: 'list' })
     expect(list.kind).toBe('success')
-    expect(builds).toBe(2)
-    expect(snapshotCalls).toHaveLength(2)
-    expect(snapshotCalls[1]?.[3]).toBe(gated)
+    expect(builds).toBe(1)
+    expect(snapshotCalls).toHaveLength(1)
 
     const exported = await command.handler({ agent: { id: 's1' }, rawInput: 'export' })
     expect(exported.kind).toBe('success')
-    expect(builds).toBe(3)
-    expect(snapshotCalls).toHaveLength(3)
-    expect(snapshotCalls[2]?.[3]).toBe(gated)
+    expect(builds).toBe(2)
+    expect(snapshotCalls).toHaveLength(2)
+    expect(snapshotCalls[1]?.[3]).toBe(checked)
   })
 
   it('passes undefined when no policy is provided, keeping snapshot defaults', async () => {
     const store = await tempStore()
-    await withPendingPlan(store)
+    await withPlan(store)
     const command = createDeckCommand(store, { head: async () => null })
     snapshotCalls.length = 0
 

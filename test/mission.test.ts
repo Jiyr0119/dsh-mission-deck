@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { digestOfFields, isStale, replayAll, snapshotOf } from '../src/host/mission'
+import { digestOfFields, isStale, replayAll, snapshotOf, summaryOf } from '../src/host/mission'
 import type { JournalEvent } from '../src/host/store'
 import { formatCard, formatMarkdown } from '../src/shared'
 
@@ -163,16 +163,38 @@ describe('card fields', () => {
 })
 
 describe('plan replay', () => {
-  it('tracks pending → approved and ignores a plan after approval', () => {
+  it('keeps reading legacy pending → approved journals', () => {
     const events = [
       START,
       ev('mission/plan', '2026-12-18T00:00:01.000Z', { missionId: 'm-1', planId: 1, steps: [{ id: 's1', text: 'a' }], basis: 'g', recorded: false }),
       ev('mission/plan-approved', '2026-12-18T00:00:02.000Z', { missionId: 'm-1', planId: 1 }),
-      ev('mission/plan', '2026-12-18T00:00:03.000Z', { missionId: 'm-1', planId: 2, steps: [{ id: 's1', text: 'b' }], basis: 'g', recorded: false }),
     ]
     const [state] = replayAll(events)
     expect(state?.plan?.planId).toBe(1)
     expect(state?.plan?.status).toBe('approved')
+  })
+
+  it('replaces an old approved plan with the newest plan instead of locking it', () => {
+    const events = [
+      START,
+      ev('mission/plan', '2026-12-18T00:00:01.000Z', { missionId: 'm-1', planId: 1, steps: [{ id: 's1', text: 'a' }], basis: 'g', recorded: false }),
+      ev('mission/plan-approved', '2026-12-18T00:00:02.000Z', { missionId: 'm-1', planId: 1 }),
+      ev('mission/plan', '2026-12-18T00:00:03.000Z', { missionId: 'm-1', planId: 2, steps: [{ id: 's1', text: 'b' }], basis: 'g', recorded: true }),
+    ]
+    const [state] = replayAll(events)
+    expect(state?.plan).toMatchObject({ planId: 2, status: 'recorded', steps: [{ id: 's1', text: 'b' }] })
+    expect(snapshotOf(replayAll(events), null, '2026-12-18T00:00:04.000Z').plan).toMatchObject({ planId: 2, status: 'recorded' })
+  })
+
+  it('records new plans as recorded and ignores a legacy decision for them', () => {
+    const events = [
+      START,
+      ev('mission/plan', '2026-12-18T00:00:01.000Z', { missionId: 'm-1', planId: 1, steps: [{ id: 's1', text: 'a' }], basis: 'g', recorded: true }),
+      ev('mission/plan-approved', '2026-12-18T00:00:02.000Z', { missionId: 'm-1', planId: 1 }),
+      ev('mission/plan', '2026-12-18T00:00:03.000Z', { missionId: 'm-1', planId: 2, steps: [{ id: 's1', text: 'b' }], basis: 'g', recorded: true }),
+    ]
+    const [state] = replayAll(events)
+    expect(state?.plan).toMatchObject({ planId: 2, status: 'recorded' })
   })
 
   it('records who accepted a delivered close', () => {
@@ -183,6 +205,58 @@ describe('plan replay', () => {
     const snapshot = snapshotOf(replayAll(events), null, '2026-12-18T00:00:02.000Z')
     expect(snapshot.acceptedBy).toBe('user')
     expect(snapshot.closed).toBe(true)
+  })
+})
+
+describe('close-time coverage freeze', () => {
+  const at = '2026-12-18T00:00:03.000Z'
+  const covered = [
+    START,
+    ev('mission/evidence', '2026-12-18T00:00:01.000Z', { missionId: 'm-1', evidence: { id: 'e-1', kind: 'test', ref: 'run_1', tip: 'aaaaaaa', acceptance: [1] } }),
+  ]
+
+  it('freezes covered/total in the close event so history ignores later HEAD moves', () => {
+    const events = [
+      ...covered,
+      ev('mission/closed', '2026-12-18T00:00:02.000Z', { missionId: 'm-1', outcome: 'partial', covered: 1, total: 2 }),
+      ev('mission/started', '2026-12-18T00:00:02.500Z', { missionId: 'm-2', goal: 'next', acceptance: ['x'] }),
+    ]
+    const [first] = replayAll(events)
+    expect(first).toMatchObject({ closed: true, closedCovered: 1, closedTotal: 2 })
+
+    // HEAD moved past the evidence: current coverage would be 0, the frozen row stays 1/2.
+    const snapshot = snapshotOf(replayAll(events), 'bbbbbbb', at)
+    expect(snapshot.id).toBe('m-2')
+    expect(snapshot.history[0]).toMatchObject({ id: 'm-1', covered: 1, total: 2 })
+    expect(summaryOf(first!, 'bbbbbbb')).toMatchObject({ covered: 1, total: 2 })
+  })
+
+  it('falls back to the current calculation for old close events without frozen counts', () => {
+    const legacy = [...covered, ev('mission/closed', '2026-12-18T00:00:02.000Z', { missionId: 'm-1', outcome: 'delivered' })]
+    const [state] = replayAll(legacy)
+    expect(state).toMatchObject({ closed: true, closedCovered: null, closedTotal: null })
+    expect(summaryOf(state!, 'aaaaaaa')).toMatchObject({ covered: 1, total: 2 })
+    // With the old log, HEAD still decides coverage at read time.
+    expect(summaryOf(state!, 'bbbbbbb')).toMatchObject({ covered: 0, total: 2 })
+  })
+
+  it('rejects malformed frozen counts and keeps the current calculation', () => {
+    const cases: { frozen: Record<string, unknown>; closedCovered: number | null; closedTotal: number | null }[] = [
+      { frozen: { covered: -1, total: 2 }, closedCovered: null, closedTotal: 2 },
+      { frozen: { covered: 1.5, total: 2 }, closedCovered: null, closedTotal: 2 },
+      { frozen: { covered: '1', total: 2 }, closedCovered: null, closedTotal: 2 },
+      { frozen: { covered: 1, total: null }, closedCovered: 1, closedTotal: null },
+      { frozen: { covered: 9, total: 2 }, closedCovered: 9, closedTotal: 2 },
+      { frozen: { covered: 1, total: 3 }, closedCovered: 1, closedTotal: 3 },
+    ]
+    for (const { frozen, closedCovered, closedTotal } of cases) {
+      const events = [...covered, ev('mission/closed', '2026-12-18T00:00:02.000Z', { missionId: 'm-1', outcome: 'delivered', ...frozen })]
+      const [state] = replayAll(events)
+      expect(state?.closedCovered).toBe(closedCovered)
+      expect(state?.closedTotal).toBe(closedTotal)
+      // The malformed side falls back to the current calculation at the given HEAD.
+      expect(summaryOf(state!, 'aaaaaaa')).toMatchObject({ covered: 1, total: 2 })
+    }
   })
 })
 
@@ -284,25 +358,28 @@ describe('close policy and canClose', () => {
 
   it('defaults to the off policy and reports closeable once covered', () => {
     expect(snapshotOf(replayAll(covered), head, at).canClose).toBe(true)
-    expect(snapshotOf(replayAll(covered), head, at, { gate: 'off', acceptance: 'auto', review: 'off' }).canClose).toBe(true)
+    expect(snapshotOf(replayAll(covered), head, at, { acceptance: 'auto', review: 'off' }).canClose).toBe(true)
   })
 
-  it('requires an approved plan when gate is user', () => {
-    const policy = { gate: 'user', acceptance: 'auto', review: 'off' } as const
+  it('never lets a plan block close: recorded or legacy approved plans stay closeable', () => {
     const pending = [
       ...covered,
       ev('mission/plan', '2026-12-18T00:00:01.500Z', { missionId: 'm-1', planId: 1, steps: [{ id: 's1', text: 'do it' }], basis: 'g', recorded: false }),
     ]
-    expect(snapshotOf(replayAll(covered), head, at, policy).canClose).toBe(false)
-    expect(snapshotOf(replayAll(pending), head, at, policy).canClose).toBe(false)
+    const recorded = [
+      ...covered,
+      ev('mission/plan', '2026-12-18T00:00:01.500Z', { missionId: 'm-1', planId: 1, steps: [{ id: 's1', text: 'do it' }], basis: 'g', recorded: true }),
+    ]
+    expect(snapshotOf(replayAll(pending), head, at).canClose).toBe(true)
+    expect(snapshotOf(replayAll(recorded), head, at).canClose).toBe(true)
     // The plan status never blocks the default policy.
     expect(snapshotOf(replayAll(pending), head, at).canClose).toBe(true)
     const approved = [...pending, ev('mission/plan-approved', '2026-12-18T00:00:01.750Z', { missionId: 'm-1', planId: 1 })]
-    expect(snapshotOf(replayAll(approved), head, at, policy).canClose).toBe(true)
+    expect(snapshotOf(replayAll(approved), head, at, { acceptance: 'auto', review: 'off' }).canClose).toBe(true)
   })
 
   it('requires a fresh pass verdict when review is required', () => {
-    const policy = { gate: 'off', acceptance: 'auto', review: 'required' } as const
+    const policy = { acceptance: 'auto', review: 'required' } as const
     const digest = digestOf(covered)
     const requested = [...covered, ev('mission/review-requested', '2026-12-18T00:00:01.500Z', { missionId: 'm-1', reviewerSessionId: 'rev-1', digest })]
     const objected = [...requested, ev('mission/verdict', '2026-12-18T00:00:01.600Z', { missionId: 'm-1', reviewerSessionId: 'rev-1', verdict: 'object', basis: 'g', reason: 'r', fix: 'f', digest })]
@@ -329,7 +406,7 @@ describe('close policy and canClose', () => {
   })
 
   it('never reports closeable when acceptance is user', () => {
-    expect(snapshotOf(replayAll(covered), head, at, { gate: 'off', acceptance: 'user', review: 'off' }).canClose).toBe(false)
+    expect(snapshotOf(replayAll(covered), head, at, { acceptance: 'user', review: 'off' }).canClose).toBe(false)
   })
 
   it('is false once closed or when a criterion is uncovered', () => {
@@ -400,7 +477,7 @@ describe('verdict replay binding', () => {
     ]
     const state = replayAll(events)[0]
     expect(state?.verdict).toMatchObject({ status: 'object', reviewerSessionId: 'rev-2' })
-    const snapshot = snapshotOf(replayAll(events), head, at, { gate: 'off', acceptance: 'auto', review: 'required' })
+    const snapshot = snapshotOf(replayAll(events), head, at, { acceptance: 'auto', review: 'required' })
     expect(snapshot.review).toMatchObject({ status: 'objected', fresh: true, reviewer: 'rev-2' })
     expect(snapshot.canClose).toBe(false)
   })

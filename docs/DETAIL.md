@@ -1,4 +1,4 @@
-# Mission Deck — design notes (v0.7)
+# Mission Deck — design notes (v0.8)
 
 ## Why a contract, not another panel
 
@@ -21,8 +21,10 @@ model ── mission_start/plan/evidence/status/close/review/verdict ──► t
 - Replay is pure: HEAD and the clock are injected, so stale detection and timestamps are testable.
 - A conversation may hold many missions, but only one open at a time; closed ones travel under `history`.
 - A corrupt line is skipped and counted; it never fails a tool call.
-- `/deck` is a thin layer on the same journal: `status`, `list`, `export`, `plan`, `cards` and `help` read; `approve`, `reject` and `resume` append to the journal (they are user-only actions, not tools). Every subcommand that touches the journal runs under the same in-process per-session lock the tools use (`withLock(store.fileFor(sessionId))`), and HEAD comes from the calling session's working directory (`cwdOf(sessionId)`, falling back to `process.cwd()` only when the platform cannot name one).
+- `/deck` is a thin layer on the same journal: `status`, `list`, `export`, `plan`, `cards` and `help` read; `resume` appends to the journal (a user-only action, not a tool). Plan approval is no longer a `/deck` action: v0.8 removed the plan gate and the `/deck approve` / `/deck reject` commands (breaking); use DSH plan mode (`/plan`). Every subcommand runs under the same in-process per-session lock the tools use (`withLock(store.fileFor(sessionId))`).
+- **Working directory (v0.8):** tools resolve the calling agent's directory with `workingDirectory.ensure(agent)`; `/deck` and the panel look up the live agent and prefer `ensure`, falling back to `workingDirectory.get(session)` when no live agent is available. `cwdOf` may return a promise and the command, panel and team paths await it, so `/deck`, the panel and the tools read the same directory. HEAD comes from that directory (`cwdOf(...)`, falling back to `process.cwd()` only when the platform cannot name one).
 - The panel reads through the plugin's own Typert Remote namespace `jiyr0119MissionDeck`: `snapshot(sessionId)` returns the card JSON, `team(sessionId)` returns the read-only neighbours. `sessionId` is authorized per session by the gateway, the service never enumerates sessions and never accepts a path. Both the panel and `/deck` pass the live close policy into `snapshotOf`, so `canClose` and the status labels agree with `mission_close`.
+- **The journal is the only live ledger (v0.8).** The ledger is not projected into the session log: DSH does not allow plugins to append new event types to the session log, and `appendPluginRecord` is reserved for DSH's experimental packages. Cross-session continuity comes from the archive cards (`cards/`). See Known limits.
 
 ## States and vocabulary
 
@@ -34,7 +36,7 @@ model ── mission_start/plan/evidence/status/close/review/verdict ──► t
 | closed, outcome=partial | Partially delivered (部分交付) |
 | closed, outcome=abandoned | Abandoned (已放弃) |
 
-`mission_close(delivered)` requires every criterion to be covered by fresh measured evidence plus the configured gates; otherwise the tool refuses and lists the gaps. `partial` / `abandoned` need no coverage, but a `summary` is recommended. "Ready to close" reflects coverage only; the snapshot's `canClose` also folds in the gates and can still be `false` there (unapproved plan, missing/stale/objected review, or `acceptance: user`).
+`mission_close(delivered)` requires every criterion to be covered by fresh measured evidence plus the configured close policies (`review: required`, `acceptance: user`); a recorded plan never blocks it. Otherwise the tool refuses and lists the gaps. `partial` / `abandoned` need no coverage, but a `summary` is recommended. "Ready to close" reflects coverage only; the snapshot's `canClose` also folds in the close policies and can still be `false` there (missing/stale/objected review, or `acceptance: user`).
 
 Uncovered reasons are shown separately: `~ self-report` (note only), `! evidence expired` (measured, but every measured piece is stale), `? unverifiable` (`未绑定指纹（不可验证）`: measured but without a verifiable fingerprint, or HEAD unknown), `○ no evidence`.
 
@@ -56,36 +58,42 @@ Uncovered reasons are shown separately: `~ self-report` (note only), `! evidence
 - **Non-git boundary.** In a non-git working directory HEAD is unknown, so every measured record is unverifiable and `mission_close(delivered)` cannot pass. Close `partial` / `abandoned` with a summary instead; `delivered` needs fingerprint-verifiable measured evidence. (This replaces the old "outside a repository everything counts as fresh" behaviour.)
 - **Snapshot surface.** `acceptance[].unverifiable`, `evidence[].unverifiable` and `counts.unverifiable` are carried on the snapshot. The chat card marks the criterion `?` with the "Unverifiable / 不可验证" label and shows the row highlighted; the text card prints `? 未绑定指纹（不可验证）`, `[不可验证]` and an `不可验证` count; the Markdown export uses `❓ 不可验证` and the evidence state `不可验证`.
 
-## Plan approval (`gate: user`, v0.4)
+## Plan (v0.8: recorded only; approval belongs to DSH plan mode)
 
-- `mission_plan(steps[], basis)`: submit 1–12 ordered steps; `basis` must be a substring of the frozen goal (case/whitespace-normalized) or it fails with `BASIS_NOT_IN_GOAL`.
-- `gate: off` (default): the plan is recorded (`recorded`) and blocks nothing.
-- `gate: user`: the plan starts `pending`; `mission_evidence` and `mission_close(delivered)` fail with `PLAN_NOT_APPROVED` until the user approves.
-- Only the user can approve or reject, through commands: `/deck approve [planId]`, `/deck reject [planId]`. There is no approve tool, so the model cannot approve its own plan.
-- A pending or rejected plan can be resubmitted (planId increments); an approved plan is locked (`PLAN_LOCKED`).
-- `canClose` is `false` while `gate: user` and the current plan is not `approved`.
+- `mission_plan(steps[], basis)`: records 1–12 ordered steps; `basis` must be a substring of the frozen goal (case/whitespace-normalized) or it fails with `BASIS_NOT_IN_GOAL`. A newer plan replaces the previous one and increments `planId`; a closed mission refuses a new plan (`MISSION_CLOSED`).
+- A newly recorded plan's status is always `recorded`: it is shown on the card and, while the mission is open, by `/deck plan`; it never blocks `mission_evidence` or `mission_close(delivered)` and never affects `canClose`. v0.8 removed the plan gate, the `PLAN_NOT_APPROVED` / `PLAN_LOCKED` refusals and the `/deck approve` / `/deck reject` commands (breaking).
+- Need the user to approve a plan? Use DSH's built-in plan mode (`/plan`): while plan mode is active the model presents the plan through `exit_plan_mode`, and the user approves it or asks for changes in that review; approval leaves plan mode. `mission_plan` is independent: it records a plan on the card, and Mission Deck does not read plan-mode state, so a recorded plan says nothing about plan-mode approval.
+- Legacy journals: old journals may still carry a `pending` / `approved` / `rejected` plan status from the removed plan gate. Replay keeps those statuses for display only; none of them gates evidence, a close or `canClose`, and an old `approved` plan no longer locks the plan (a new `mission_plan` replaces it). Replay still understands the old `mission/plan-approved` / `mission/plan-rejected` events, but v0.8 never writes them.
 
 ## Human acceptance (`acceptance: user`, v0.4)
 
-- After coverage and the other gates pass, `mission_close(delivered)` asks through `ctx.userQuestions.ask` with two fixed options: 「接受交付 · Accept delivery」 and 「暂不接受 · Keep open」. Only the exact accept label with no custom text records acceptance.
+- After coverage and the `review: required` check pass, `mission_close(delivered)` asks through `ctx.userQuestions.ask` with two fixed options: 「接受交付 · Accept delivery」 and 「暂不接受 · Keep open」. Only the exact accept label with no custom text records acceptance.
 - The closed event stores `acceptedBy: user` and a digest of the accepted evidence; if the card changes while waiting, the close fails with `STATE_CHANGED`.
 - Failure codes: `ACCEPTANCE_UNAVAILABLE` (no userQuestions service), `ACCEPTANCE_CANCELLED` (question cancelled), `ACCEPTANCE_REJECTED` (the other option or custom text). `partial` / `abandoned` never prompt.
 - Default `auto`: no prompt, `acceptedBy: auto`.
 - `canClose` is always `false` on the card when `acceptance: user`: the card cannot pre-confirm a prompt that still has to happen at close time. `mission_close(delivered)` still asks the user.
 
-## Cross-session archive and resume (v0.5)
+## Cross-session archive and resume (v0.5; plan carried since v0.8)
 
-- Closing a mission (any outcome) writes `cards/<missionId>.md` (the `formatMarkdown` output) beside the journal and updates `cards/index.json` (at most 100 rows, newest first, atomic write, `0700`/`0600`); a failure only logs a warning and never fails the close.
-- `/deck cards` lists the archive; `/deck resume [<id>|last]` creates a new mission in the current conversation: goal and acceptance criteria copied verbatim, `resumedFrom` records the origin, and **evidence starts fresh** (old receipts do not migrate); `last` prefers a card from the same working directory, using the calling session's directory.
-- Model entry: `mission_start({ resumeFrom: '<id>' | 'last' })`. The tool schema exposes the choice explicitly (`oneOf`: `goal` + `acceptance` or `resumeFrom`; `additionalProperties: false`); an unknown card is refused with `CARD_NOT_FOUND`.
+- Closing a mission (any outcome) writes `cards/<missionId>.md` (the `formatMarkdown` output) beside the journal and updates `cards/index.json` (at most 100 rows, newest first, atomic write, `0700`/`0600`); a failure only logs a warning and never fails the close. The index row records the close-time `covered` / `total` and the recorded plan (`steps` + `basis`; `null` when the mission had none, and old rows without `plan` mean no plan).
+- `/deck cards` lists the archive; `/deck resume [<id>|last]` creates a new mission in the current conversation: goal and acceptance criteria copied verbatim, the archived plan restored as a `recorded` plan (`planId: 1`, same steps and `basis`), `resumedFrom` records the origin, and **evidence starts fresh** (old receipts do not migrate); review and history start over; `last` prefers a card from the same working directory, using the calling session's directory.
+- Model entry: `mission_start({ resumeFrom: '<id>' | 'last' })`. The tool schema exposes the choice explicitly (`oneOf`: `goal` + `acceptance` or `resumeFrom`; `additionalProperties: false`); an unknown card is refused with `CARD_NOT_FOUND`. It restores the archived plan the same way.
 - Snapshot, chat card, text card and Markdown export all show `resumedFrom` (the card renders a "resumed from" row).
+
+## Close-time coverage freeze (v0.8)
+
+- `mission_close` computes the close-time counts (`covered` / `total`) from the snapshot it just validated and writes them on the `mission/closed` event; the archive row records the same numbers. Both are numeric fields on the event; `history` reads `closedCovered` / `closedTotal` from replay.
+- `summaryOf` (used by `history` and `/deck list`) reports the frozen close-time covered/total for a closed mission when the close event carries them, so moving HEAD later cannot rewrite history; the row then agrees with `cards/index.json` and `/deck cards`.
+- Old journals whose `mission/closed` event predates the fields fall back to recomputing against the current HEAD. Malformed counts (negative, fractional, non-numeric) are ignored per field, so the affected side falls back to the current calculation.
+- The chosen closed mission's main card is **not** fully frozen: `/deck status`, `/deck export`, the panel and `mission_status` still recompute `stale` / `unverifiable` acceptance rows against the current HEAD, as before. `/deck list` therefore can show the frozen close-time coverage while `/deck status` shows a lower current-HEAD coverage for the same closed mission; that difference is expected. `canClose` is always `false` for a closed mission.
+- Open missions keep recomputing against the current HEAD in every view.
 
 ## Reviewer subagent (`review: required`, v0.6; hardened in v0.7)
 
 - `mission_review()`: requires every criterion to be covered by fresh measured evidence; if a fresh `pass` verdict for the current digest already exists, it returns the snapshot without starting another reviewer. Otherwise it starts **one** reviewer subagent through `subagents.startActivation` (provider `reviewProvider`, default `spawn`) with a fixed read-only brief (goal, acceptance, evidence, "call only `mission_verdict`"); after the new reviewer starts, it clears the previous reviewer's mapping (a new round supersedes the old one; if starting fails, the old mapping stays usable), writes the mapping `reviews/<reviewerSessionId>.json` (`coordinatorSessionId`, `missionId`, `digest`, `requestedAt`; `0600`, atomic), and records `mission/review-requested` with the reviewer session and the evidence digest.
 - `mission_verdict(verdict, basis, reason?, fix?)`: only the mapped reviewer session may call it. Under the coordinator journal lock it re-reads the mapping and requires: the mapping still exists with the same coordinator and mission; the mission's active review request names this reviewer; the mapping digest equals the active review digest; and a freshly recomputed snapshot digest still equals it. `basis` must quote the goal verbatim; `object` requires `reason` + `fix`. The verdict is appended with `reviewerSessionId` and `digest`, then the mapping is cleared. A superseded or late reviewer gets `NO_REVIEW_REQUEST` (mapping cleared, or the active review names someone else) or `REVIEW_STALE` (the card moved). The digest is a 16-hex sha256 over acceptance rows (`id`, `covered`, `expired`) and evidence rows (`id`, `ref`, `tip`, `stale`, `self`), so any evidence or coverage change invalidates a pending verdict.
 - Replay only accepts a `mission/verdict` event when its `reviewerSessionId` and `digest` match the mission's active review request; an old verdict that arrives late or is replayed is ignored instead of overwriting the newer round.
-- Gate `review: required`: `mission_close(delivered)` needs a fresh `pass` for the current digest. `REVIEW_REQUIRED` (none), `REVIEW_STALE` (evidence changed), `REVIEW_OBJECTED` (objection), `REVIEW_UNAVAILABLE` (no channel / could not start the reviewer). `canClose` is `false` unless a fresh `pass` exists for the current digest.
+- `review: required` check: `mission_close(delivered)` needs a fresh `pass` for the current digest. `REVIEW_REQUIRED` (none), `REVIEW_STALE` (evidence changed), `REVIEW_OBJECTED` (objection), `REVIEW_UNAVAILABLE` (no channel / could not start the reviewer). `canClose` is `false` unless a fresh `pass` exists for the current digest.
 - Card / text card / export show the review state (requested / passed / objected + fresh flag). `review: off` by default; `mission_review` can still be run on demand.
 
 ## UI and noise reduction (v0.7)
@@ -96,7 +104,9 @@ Uncovered reasons are shown separately: `~ self-report` (note only), `! evidence
 - **Mission strip** (`conversation.input.dock`, order 11): shown only while the conversation has an open mission — a delivered-but-not-closed mission still shows as "Ready to close", while no mission, an empty snapshot or a closed mission hides it (including when a read falls back to the latest closed mission). It polls every 3 s while mounted (first read immediately, skipped while the document is hidden; a failed read keeps the previous snapshot). After close it disappears on the next poll (within about 3 s). It **never opens the sidebar tab by itself**: only the "Open card" button calls `openTab` (silently ignored if the sidebar is unavailable). First mission = strip only.
 - **Panel:** still 2.5 s, hidden pauses polling, latest request wins, a failed poll keeps the previous card and shows an inline retry; `aria-live` status region.
 
-## Compatibility matrix and `scripts/compat.mjs` (v0.7)
+## Compatibility matrix and `scripts/compat.mjs` (v0.7; unchanged in v0.8)
+
+The compatibility matrix is unchanged in v0.8: the pinned DSH version stays `0.3.0-rc.4`, `scripts/compat.mjs` keeps its interface, and dependency versions do not move.
 
 - `@deepseek-ai/dsh-typert-protocol` is the only platform devDependency the matrix moves; `@deepseek-ai/cordis` keeps its declared peer/dev range and is not guessed at.
 - `node scripts/compat.mjs --probe next alpha`: asks the npm registry for the package's `dist-tags` and `versions` (abbreviated metadata, with a full-metadata fallback), prints `next=true|false` / `alpha=true|false`, and appends the same lines to `$GITHUB_OUTPUT` when set. A missing tag, a non-semver target, or a tag whose version is not published is `false` plus a `::notice::` naming the reason; an unreachable registry, a 5xx/429 after retry, or malformed JSON exits non-zero (the workflow's "unexpected error is a failure").
@@ -105,33 +115,35 @@ Uncovered reasons are shown separately: `~ self-report` (note only), `! evidence
 
 ## System prompt
 
-`ctx.systemPrompt.section({ name: 'mission-deck:usage', order: 16000 })`, once per session (not per step): freeze acceptance before a multi-step task; submit a plan when needed (with `gate: user`, wait for `/deck approve`); record evidence per verifiable step (test/file/commit/review are measured, note is not; a git repo binds HEAD automatically, no fingerprint does not cover, HEAD moving marks evidence stale); request a review when needed (`review: required` needs a fresh pass); check `mission_status` before claiming completion; close with an honest outcome (`delivered` needs full coverage and the gates; `acceptance: user` also needs the user; otherwise `partial` / `abandoned` with a summary). A question answerable in one line needs no mission. The nudge is kept short on purpose; no character count is promised in the docs.
+`ctx.systemPrompt.section({ name: 'mission-deck:usage', order: 16000 })`, once per session (not per step): freeze acceptance before a multi-step task; record a plan when needed (it is recorded only; approval belongs to DSH `/plan` and does not block evidence or close); record evidence per verifiable step (test/file/commit/review are measured, note is not; a git repo binds HEAD automatically, no fingerprint does not cover, HEAD moving marks evidence stale); request a review when needed (`review: required` needs a fresh pass); check `mission_status` before claiming completion; close with an honest outcome (`delivered` needs full coverage and the configured checks; `acceptance: user` also needs the user; otherwise `partial` / `abandoned` with a summary). A question answerable in one line needs no mission. The nudge is kept short on purpose; no character count is promised in the docs.
 
 ## Security
 
 - Directory `0700`, file `0600`; every append tightens an existing file too.
 - Session ids keep only `[A-Za-z0-9._-]` plus a 12-char sha256 suffix, so sanitization cannot collide or traverse.
 - The panel Remote's parameters are `sessionId`, authorized per session by the gateway; the service never enumerates sessions and takes no path.
-- `/deck` is read-only except `approve` / `reject` / `resume`. Tools append only to journals: their own conversation's, except that a reviewer's verdict lands in the coordinator's journal through the reviewer mapping. Archive cards and reviewer mappings live under the same journal directory with `0600`.
-- In-process per-file serialization (`withLock`) covers read-check-append across the tools and `/deck`, so two open missions or duplicate evidence ids cannot be created by racing calls; reviewer verdict verification re-reads the mapping inside the lock; replay refuses verdicts that do not match the active review request.
+- `/deck` is read-only except `resume`. Tools append only to journals: their own conversation's, except that a reviewer's verdict lands in the coordinator's journal through the reviewer mapping. Archive cards and reviewer mappings live under the same journal directory with `0600`.
+- In-process per-file serialization (`withLock`) covers read-check-append across the tools and `/deck`, so two open missions, duplicate evidence ids or racing resumes cannot slip through; reviewer verdict verification re-reads the mapping inside the lock; replay refuses verdicts that do not match the active review request.
 - The plugin makes no network calls of its own; `mission_review` starts the reviewer through the Host's `subagents` service. The reviewer inherits the caller's tools — the read-only ask is in the brief, not a platform whitelist.
 
 ## Known limits
 
 - The reviewer child inherits the caller's tool set (the brief says read-only, but there is no platform-level tool whitelist); its session id authorizes `mission_verdict` only through the mapping file, bound to the active review request.
-- `mission_review` starts one reviewer per call; a new call supersedes the previous reviewer (its mapping is cleared, and a late verdict is refused or ignored). There is no separate cancel; an approved fresh `pass` for the current digest short-circuits a new review.
-- Resume copies only the goal and acceptance criteria; evidence, plan, review and history start over. Cards are addressed by mission id, not searched by keyword.
+- `mission_review` starts one reviewer per call; a new call supersedes the previous reviewer (its mapping is cleared, and a late verdict is refused or ignored). There is no separate cancel; a fresh `pass` for the current digest short-circuits a new review.
+- Resume copies the goal, acceptance criteria and the archived plan (restored as `recorded`); evidence, review and history start over. Cards are addressed by mission id, not searched by keyword.
 - The archive keeps the newest 100 index rows; Markdown card files are not pruned automatically.
 - The team snapshot is display-only and never feeds the `delivered` decision; swarm member running/waiting comes from the board's own `state`, not live activity; the context budget depends on dsh-context's `contextTimeline` and a cold (not live) session hides the line; Tower shows only the latest review per mission (by round) and no merge/release actions.
 - Evidence coverage needs a known HEAD: in a non-git working directory (or when the session directory is unavailable and the Host cwd is not a git repo) measured evidence is unverifiable and `delivered` is unreachable; close `partial` / `abandoned`. A model can omit `tip`, but the record is then auto-bound in a git repo (or unverifiable outside one) — omitting no longer bypasses coverage.
 - Explicit `tip` is verified only where git can answer: in a git repo a non-commit is `TIP_NOT_COMMIT`; outside a repo the tip is stored as given but is unverifiable. Verification runs `git rev-parse --verify <tip>^{commit}`, so a branch, tag or other commit-ish is accepted and normalized to the full sha.
-- The plan gate and human acceptance are settings (off by default). With them on, a non-interactive session cannot close as `delivered` (it fails on `ACCEPTANCE_UNAVAILABLE` or waits for approval); use `partial` / `abandoned` there. With `review: required` and no reviewer channel, `mission_review` fails with `REVIEW_UNAVAILABLE`.
+- Human acceptance is a setting (`acceptance: user`, default `auto`). With it on, a non-interactive session cannot close as `delivered` (it fails with `ACCEPTANCE_UNAVAILABLE`); use `partial` / `abandoned` there. With `review: required` and no reviewer channel, `mission_review` fails with `REVIEW_UNAVAILABLE`. Plan approval is not a Mission Deck setting: use DSH plan mode (`/plan`); Mission Deck does not read plan-mode state, so a recorded plan is not an approval. Old plan statuses (`pending` / `approved` / `rejected`) are history-only and decide nothing.
 - `/deck` text output is Chinese only; the chat card and panel are localized (zh/en).
 - Tools do not force the model to call them; the standing nudge is the only pressure, and no strip/panel/card appears until a mission exists.
 - The card shows at most the last 6 evidence rows; the full record stays in the journal and `/deck status`.
 - `/deck` text output and `mission_status` text derive HEAD from the session working directory, falling back to the Host cwd only when the platform cannot name one.
-- Closed missions re-compute coverage in `history` / `/deck list` against the **current HEAD**, which can be lower than the close-time coverage stored in the archived card (the archive is a close-time snapshot). That known difference is left for v0.8.
-- Tools resolve the session directory with `workingDirectory.ensure`, while `/deck` and the panel use `workingDirectory.get`; if a session directory disappears at runtime and the platform repairs only one side, the two can disagree (a rare edge).
+- **Close-time coverage is frozen for history/`/deck list`, not for the selected closed card.** `history` rows, `/deck list` and archived cards keep the close-time covered/total (v0.8), while the chosen closed mission's own card (`/deck status`, `/deck export`, the panel, `mission_status`) still recomputes `stale` / `unverifiable` acceptance rows against the current HEAD. The two can therefore differ after HEAD moves; old journals without the frozen counts fall back to the current HEAD for history/list too.
+- **Ledger projection is deferred (v0.8).** The ledger is not projected into the session log: DSH does not allow plugins to append new event types to the session log, and `appendPluginRecord` is reserved for DSH's experimental packages. The journal remains the only live ledger and cross-session continuity comes from the archive cards; if the journal is lost, live card history is lost (closed cards already archived under `cards/` survive). Whether to revisit this is left to v0.9, driven by real usage data.
+- cwd resolution is unified in v0.8: tools use `workingDirectory.ensure(agent)`; `/deck` and the panel prefer `ensure` for the live agent and fall back to `get(session)` when no live agent is available; async resolution is awaited in the command, panel and team paths. When none of those paths names a directory (or `ensure` fails and the session lookup misses), the read paths fall back to the Host cwd, so a session directory that disappears at runtime remains the rare edge where the two can differ.
+- The platform's `ensure` may repair a missing session directory while resolving it (a platform side effect); the plugin itself does not write the workspace and only writes its journal, archive and reviewer mappings.
 
 ---
 

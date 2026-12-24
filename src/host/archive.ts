@@ -17,6 +17,14 @@ import { randomBytes } from 'node:crypto'
 import { join } from 'node:path'
 import type { MissionStore } from './store'
 
+/** A plan carried with an archived card so a resumed mission keeps its plan. */
+export interface ArchivedPlan {
+  /** Ordered steps; every id and text is a string. */
+  readonly steps: readonly { readonly id: string; readonly text: string }[]
+  /** The part of the goal the plan serves, quoted verbatim. */
+  readonly basis: string
+}
+
 /** One archived card row. */
 export interface CardEntry {
   /** Mission id. */
@@ -41,6 +49,8 @@ export interface CardEntry {
   readonly total: number
   /** Mission id this one was resumed from, or null. */
   readonly resumedFrom: string | null
+  /** Plan recorded at close time; null when the mission had none (or for old rows). */
+  readonly plan?: ArchivedPlan | null
 }
 
 /** Most cards the index keeps. */
@@ -74,6 +84,21 @@ async function atomicWrite(file: string, text: string): Promise<void> {
   await rename(tmp, file)
 }
 
+/** Coerce one untrusted plan row into an ArchivedPlan, or null when malformed. */
+function toPlan(value: unknown): ArchivedPlan | null {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return null
+  const row = value as Record<string, unknown>
+  if (!Array.isArray(row.steps) || row.steps.length === 0 || typeof row.basis !== 'string' || row.basis.trim() === '') return null
+  const steps: { id: string; text: string }[] = []
+  for (const item of row.steps) {
+    if (typeof item !== 'object' || item === null) return null
+    const step = item as Record<string, unknown>
+    if (typeof step.id !== 'string' || typeof step.text !== 'string' || step.id.trim() === '' || step.text.trim() === '') return null
+    steps.push({ id: step.id, text: step.text })
+  }
+  return { steps, basis: row.basis }
+}
+
 /** Coerce one untrusted row into a CardEntry, or null. */
 function toEntry(value: unknown): CardEntry | null {
   if (typeof value !== 'object' || value === null) return null
@@ -91,6 +116,7 @@ function toEntry(value: unknown): CardEntry | null {
     covered: typeof row.covered === 'number' ? row.covered : 0,
     total: typeof row.total === 'number' ? row.total : row.acceptance.length,
     resumedFrom: typeof row.resumedFrom === 'string' ? row.resumedFrom : null,
+    plan: toPlan(row.plan),
   }
 }
 

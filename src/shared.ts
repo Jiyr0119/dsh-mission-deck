@@ -109,7 +109,10 @@ export interface PlanView {
   readonly steps: readonly PlanStepView[]
   /** The part of the goal this plan serves, quoted from the user's words. */
   readonly basis: string
-  /** pending = waiting for the user; approved = unlocked; recorded = gate is off. */
+  /**
+   * `recorded` is the only status v0.8 writes: a plan is a record, not a gate.
+   * `pending` / `approved` / `rejected` are kept for reading old journals.
+   */
   readonly status: 'pending' | 'approved' | 'rejected' | 'recorded'
 }
 
@@ -179,7 +182,7 @@ export interface MissionSnapshot {
   readonly history: readonly MissionSummary[]
   /**
    * True when `mission_close(delivered)` would succeed without further human action:
-   * coverage is complete and every configured gate is satisfied. With `acceptance:
+   * coverage is complete and the configured checks are satisfied. With `acceptance:
    * user` this is always false because the user still has to confirm at close time.
    */
   readonly canClose: boolean
@@ -203,18 +206,16 @@ export interface MissionSnapshot {
   }
 }
 
-/** Close gates in effect when a snapshot is rendered. */
+/** Close checks in effect when a snapshot is rendered. */
 export interface ClosePolicy {
-  /** `user` requires an approved plan (gate: user). */
-  readonly gate: 'off' | 'user'
   /** `user` asks the user to accept a delivered close (acceptance: user). */
   readonly acceptance: 'auto' | 'user'
   /** `required` requires a fresh pass verdict for delivered (review: required). */
   readonly review: 'off' | 'required'
 }
 
-/** Default policy: no plan gate, automatic acceptance, no reviewer requirement. */
-export const DEFAULT_CLOSE_POLICY: ClosePolicy = { gate: 'off', acceptance: 'auto', review: 'off' }
+/** Default policy: automatic acceptance, no reviewer requirement. */
+export const DEFAULT_CLOSE_POLICY: ClosePolicy = { acceptance: 'auto', review: 'off' }
 
 /**
  * Allocate a mission id.
@@ -333,7 +334,9 @@ export function formatCard(snapshot: MissionSnapshot): string {
     lines.push(`续接  来自 ${snapshot.resumedFrom}`)
   }
   if (snapshot.plan !== null) {
-    const planLabel = snapshot.plan.status === 'approved' ? '已批准' : snapshot.plan.status === 'rejected' ? '已驳回' : snapshot.plan.status === 'pending' ? '待批准（/deck approve）' : '已记录'
+    // `pending` / `approved` / `rejected` only come from pre-v0.8 journals; new plans are
+    // always `recorded` and approval belongs to DSH plan-mode, not `/deck`.
+    const planLabel = snapshot.plan.status === 'approved' ? '已批准（旧日志）' : snapshot.plan.status === 'rejected' ? '已驳回（旧日志）' : snapshot.plan.status === 'pending' ? '待批准（旧日志）' : '已记录'
     lines.push(`计划  #${snapshot.plan.planId} · ${planLabel} · ${snapshot.plan.steps.length} 步`)
   }
   if (snapshot.closed && snapshot.acceptedBy !== null) {

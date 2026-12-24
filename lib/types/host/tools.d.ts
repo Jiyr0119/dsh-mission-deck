@@ -6,8 +6,6 @@ export interface MissionToolsConfig {
     readonly dataDir?: ConfigField<string>;
     /** Most criteria one mission may freeze. */
     readonly maxAcceptance?: ConfigField<number>;
-    /** Plan gate: `off` (default) or `user` (evidence and delivered close wait for /deck approve). */
-    readonly gate?: ConfigField<string>;
     /** Delivery acceptance: `auto` (default) or `user` (delivered asks the user via userQuestions). */
     readonly acceptance?: ConfigField<string>;
     /** Reviewer requirement: `off` (default) or `required` (delivered needs a fresh pass verdict). */
@@ -57,8 +55,8 @@ export interface MissionToolsOptions {
     readonly now?: () => Date;
     /** Session id of the caller, when the platform's exec object is unavailable. */
     readonly sessionId?: () => string;
-    /** Working directory of the calling session; falls back to `process.cwd()`. */
-    readonly cwd?: (exec: unknown) => Promise<string | null>;
+    /** Working directory of the calling session; sync or async; falls back to `process.cwd()`. */
+    readonly cwd?: (exec: unknown) => string | null | Promise<string | null>;
     /** Commit-tip verifier; returns the full sha, null for a bad tip, or the input when verification is unavailable. */
     readonly verifyTip?: (tip: string, cwd: string) => Promise<string | null>;
     /** Human acceptance channel, required when `acceptance: 'user'`; injected by the Host. */

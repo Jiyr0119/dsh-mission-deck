@@ -1,4 +1,4 @@
-# 任务舱 · 设计说明（v0.7）
+# 任务舱 · 设计说明（v0.8）
 
 ## 为什么是「合同」而不是「面板」
 
@@ -21,8 +21,10 @@ model ── mission_start/plan/evidence/status/close/review/verdict ──► �
 - 重放是纯函数：HEAD 与时钟由调用方注入，因此 stale 与时间戳可测。
 - 同一会话允许多个任务，但**同时只有一个进行中**；历史任务在 `history`。
 - 读到坏行会跳过并计数，不会让工具调用失败。
-- `/deck` 是同一本 journal 之上的薄层：`status`、`list`、`export`、`plan`、`cards`、`help` 只读；`approve`、`reject`、`resume` 追加 journal（它们是用户动作，不是工具）。所有会碰 journal 的子命令都在工具所用的同一个进程内会话锁下运行（`withLock(store.fileFor(sessionId))`），HEAD 取自调用会话的工作目录（`cwdOf(sessionId)`，只有平台拿不到会话目录时才回退 `process.cwd()`）。
+- `/deck` 是同一本 journal 之上的薄层：`status`、`list`、`export`、`plan`、`cards`、`help` 只读；`resume` 追加 journal（用户动作，不是工具）。计划审批不再是 `/deck` 的动作：v0.8 移除了计划门禁与 `/deck approve` / `/deck reject` 命令（breaking），需要审批用 DSH 的 plan mode（`/plan`）。所有子命令都在工具所用的同一个进程内会话锁下运行（`withLock(store.fileFor(sessionId))`）。
+- **工作目录（v0.8）**：工具用 `workingDirectory.ensure(agent)` 解析调用方 agent 的目录；`/deck` 与面板先找 live agent 并优先 `ensure`，拿不到 live agent 再回退 `workingDirectory.get(session)`。`cwdOf` 可以返回 Promise，命令、面板与团队快照路径都会 await，因此 `/deck`、面板与工具读到同一个目录。HEAD 也取自该目录（`cwdOf(...)`，只有平台拿不到会话目录时才回退 `process.cwd()`）。
 - 面板走插件自己的 Typert Remote 命名空间 `jiyr0119MissionDeck`：`snapshot(sessionId)` 返回任务卡 JSON，`team(sessionId)` 返回只读邻居。`sessionId` 由网关按会话授权，服务不枚举会话、不接受路径。面板与 `/deck` 都把实时关闭策略传给 `snapshotOf`，所以 `canClose` 与状态标签和 `mission_close` 一致。
+- **journal 是唯一实时账本（v0.8）**：账本没有投影进会话日志——DSH 不允许插件向会话日志追加新的事件类型，`appendPluginRecord` 只保留给 DSH 的实验包；跨会话续接靠归档卡（`cards/`）。详见「已知限制」。
 
 ## 状态与词表
 
@@ -34,7 +36,7 @@ model ── mission_start/plan/evidence/status/close/review/verdict ──► �
 | 已关闭，outcome=partial | 部分交付 / Partially delivered |
 | 已关闭，outcome=abandoned | 已放弃 / Abandoned |
 
-`mission_close(delivered)` 要求每条验收都被**新鲜实测证据**覆盖，并通过配置的门禁；否则工具拒绝并列出缺口。`partial` / `abandoned` 不要求覆盖，但建议写 `summary`。「待确认交付」只反映覆盖；快照里的 `canClose` 还会计入门禁，因此可能仍为 `false`（计划未批、复核缺失/过期/有异议，或 `acceptance: user`）。
+`mission_close(delivered)` 要求每条验收都被**新鲜实测证据**覆盖，并通过配置的关闭策略（`review: required`、`acceptance: user`）；计划只是记录，永不拦关闭。否则工具拒绝并列出缺口。`partial` / `abandoned` 不要求覆盖，但建议写 `summary`。「待确认交付」只反映覆盖；快照里的 `canClose` 还会计入关闭策略，因此可能仍为 `false`（复核缺失/过期/有异议，或 `acceptance: user`）。
 
 验收项的未覆盖原因分别显示：`~ 自述`（只有 note）、`! 证据已过期`（有实测但实测全 stale）、`? 不可验证`（`未绑定指纹（不可验证）`：有实测但没有可验证指纹，或 HEAD 未知）、`○ 无证据`。
 
@@ -56,36 +58,42 @@ model ── mission_start/plan/evidence/status/close/review/verdict ──► �
 - **非 Git 边界**：非 Git 工作目录里 HEAD 未知，所有实测记录都不可验证，`mission_close(delivered)` 无法通过；请改用 `partial` / `abandoned` 并写 summary。`delivered` 需要指纹可验证的实测证据。（这取代了旧文档「非仓库环境不判 stale、一律按新鲜处理」的行为。）
 - **快照字段**：`acceptance[].unverifiable`、`evidence[].unverifiable`、`counts.unverifiable` 随快照带出。聊天卡验收行标 `?` 并显示「不可验证 / Unverifiable」，证据行高亮；文本卡显示 `? 未绑定指纹（不可验证）`、`[不可验证]` 与 `不可验证` 计数；Markdown 导出用 `❓ 不可验证` 与证据状态「不可验证」。
 
-## 计划批准（`gate: user`，v0.4）
+## 计划（v0.8：只记录；审批归 DSH plan mode）
 
-- `mission_plan(steps[], basis)`：提交 1–12 步计划；`basis` 必须是目标原话的子串（大小写/空白归一后比对），否则 `BASIS_NOT_IN_GOAL`。
-- `gate: off`（默认）：计划只记录（`recorded`），不拦任何事。
-- `gate: user`：计划提交后为 `pending`；`mission_evidence` 与 `mission_close(delivered)` 在用户批准前一律 `PLAN_NOT_APPROVED`。
-- 批准/驳回只能由用户通过命令完成：`/deck approve [planId]`、`/deck reject [planId]`；没有对应工具，模型无法自批。
-- 待批准或已驳回的计划可重新提交（planId 递增）；已批准计划锁死（`PLAN_LOCKED`）。
-- `gate: user` 且当前计划未 `approved` 时，`canClose` 为 `false`。
+- `mission_plan(steps[], basis)`：记录 1–12 步计划；`basis` 必须是目标原话的子串（大小写/空白归一后比对），否则 `BASIS_NOT_IN_GOAL`。新计划替换旧计划并让 `planId` 递增；已关闭任务拒绝新计划（`MISSION_CLOSED`）。
+- 新提交计划的状态一律为 `recorded`：在任务卡上、以及任务未关闭时的 `/deck plan` 里展示；永不拦 `mission_evidence`、永不拦 `mission_close(delivered)`、也不影响 `canClose`。v0.8 移除了计划门禁、`PLAN_NOT_APPROVED` / `PLAN_LOCKED` 拒绝与 `/deck approve` / `/deck reject` 命令（breaking）。
+- 需要用户批准计划？用 DSH 自带的 plan mode（`/plan`）：计划模式激活时模型通过 `exit_plan_mode` 呈交计划，用户在这次评审里批准或要求修改；批准后退出 plan mode。`mission_plan` 与它相互独立：前者只在任务卡上记录计划，任务舱不读取 plan-mode 状态，所以卡上的计划不代表 plan mode 已批准。
+- 旧日志兼容：旧 journal 里可能还留着被移除的计划门禁留下的 `pending` / `approved` / `rejected` 状态。重放时只作历史展示保留，不拦证据、不拦关闭、不影响 `canClose`；旧的 `approved` 计划也不再锁死计划（新的 `mission_plan` 会替换它）。重放仍懂旧的 `mission/plan-approved` / `mission/plan-rejected` 事件，但 v0.8 不再写它们。
 
 ## 人类接受（`acceptance: user`，v0.4）
 
-- 覆盖与其他门禁通过后，`mission_close(delivered)` 通过 `ctx.userQuestions.ask` 弹出问题：固定两个选项「接受交付 · Accept delivery」「暂不接受 · Keep open」；只有选中精确的接受标签且未自定义才记录。
+- 覆盖与 `review: required` 检查通过后，`mission_close(delivered)` 通过 `ctx.userQuestions.ask` 弹出问题：固定两个选项「接受交付 · Accept delivery」「暂不接受 · Keep open」；只有选中精确的接受标签且未自定义才记录。
 - 记录内容：closed 事件带 `acceptedBy: user` 与证据集合的摘要；等待期间卡片若被改动则 `STATE_CHANGED` 拒绝。
 - 失败码：`ACCEPTANCE_UNAVAILABLE`（没有 userQuestions 服务）、`ACCEPTANCE_CANCELLED`（用户取消）、`ACCEPTANCE_REJECTED`（用户选「暂不接受」或自定义）。`partial` / `abandoned` 不会弹窗。
 - 默认 `auto`：不弹窗，`acceptedBy: auto`。
 - `acceptance: user` 时卡片上的 `canClose` 恒为 `false`：卡片无法替关闭时仍要发生的用户确认预先作数；`mission_close(delivered)` 仍会询问用户。
 
-## 跨会话归档与续接（v0.5）
+## 跨会话归档与续接（v0.5；v0.8 起携带计划）
 
-- 关闭任务（任意 outcome）在 journal 同目录写 `cards/<任务id>.md`（`formatMarkdown` 的产物）并更新 `cards/index.json`（最多 100 条，新→旧，原子写，`0700`/`0600`）；失败只 `console.warn`，不影响关闭。
-- `/deck cards` 列出归档；`/deck resume [<id>|last]` 在当前会话生成新任务：目标与验收标准照搬，`resumedFrom` 记录来源，**证据从零开始**（旧回执不迁移）；`last` 优先同工作目录的卡（用调用会话的工作目录）。
-- 模型入口：`mission_start({ resumeFrom: '<id>' | 'last' })`；工具 schema 明确暴露二选一（`oneOf`：`goal` + `acceptance` 或 `resumeFrom`；`additionalProperties: false`）；找不到卡用 `CARD_NOT_FOUND` 拒绝。
+- 关闭任务（任意 outcome）在 journal 同目录写 `cards/<任务id>.md`（`formatMarkdown` 的产物）并更新 `cards/index.json`（最多 100 条，新→旧，原子写，`0700`/`0600`）；失败只 `console.warn`，不影响关闭。索引行记录关闭时的 `covered` / `total` 与当时的计划（`steps` + `basis`；没有计划写 `null`；旧行缺少 `plan` 视为无计划，读回统一归一化为 `null`）。
+- `/deck cards` 列出归档；`/deck resume [<id>|last]` 在当前会话生成新任务：目标与验收标准照搬，归档计划恢复为新任务的 `recorded` 计划（`planId: 1`，步骤与 `basis` 原样），`resumedFrom` 记录来源，**证据从零开始**（旧回执不迁移）；复核与历史重新开始；`last` 优先同工作目录的卡（用调用会话的工作目录）。
+- 模型入口：`mission_start({ resumeFrom: '<id>' | 'last' })`；工具 schema 明确暴露二选一（`oneOf`：`goal` + `acceptance` 或 `resumeFrom`；`additionalProperties: false`）；找不到卡用 `CARD_NOT_FOUND` 拒绝。它同样把归档计划恢复为 `recorded` 计划。
 - 快照/卡片/文本卡/Markdown 都显示 `resumedFrom`（卡片上一行「续接自 m-…」）。
+
+## 关闭时冻结覆盖（v0.8）
+
+- `mission_close` 用刚校验过的快照算出关闭时的 `covered` / `total`，写进 `mission/closed` 事件顶层字段，归档行记录同样的数字。
+- `summaryOf`（`history` 与 `/deck list` 使用）在关闭事件带冻结值时直接返回 close-time 的 covered/total，所以之后 HEAD 怎么走都不会改写历史行；历史行因此与 `cards/index.json`、`/deck cards` 一致。
+- 旧日志的 `mission/closed` 没有这两个字段时，回退到按当前 HEAD 计算。字段畸形（负数、小数、非数字）逐字段忽略，该侧回退当前计算。
+- 被选中的那张已关闭任务主卡**不是**完全冻结：`/deck status`、`/deck export`、面板与 `mission_status` 的验收行仍按当前 HEAD 重新判断 `stale` / `不可验证`（保留行为）。因此 HEAD 变化后，`/deck list` 可能显示冻结的 `2/2`，而同一任务的 `/deck status` 显示实时 `0/2`——这是 v0.8 的预期口径差异。已关闭任务的 `canClose` 恒为 `false`。
+- 未关闭任务在所有视图里仍按当前 HEAD 实时计算。
 
 ## 复核子 agent（`review: required`，v0.6；v0.7 安全加固）
 
 - `mission_review()`：要求全部验收已被新鲜实测证据覆盖；若当前摘要已有新鲜 `pass`，直接返回快照、不再拉起 reviewer。否则通过 `subagents.startActivation` 拉起**一个**复核子 agent（默认 provider `spawn`），附固定只读简报（目标、验收、证据，只能调 `mission_verdict`）；拉起成功后清掉上一轮 reviewer 的映射（新一轮取代旧一轮；拉起失败时旧映射仍可用），再写入映射 `reviews/<复核会话id>.json`（`coordinatorSessionId`、`missionId`、`digest`、`requestedAt`；`0600`，原子写），并记录 `mission/review-requested`（含 reviewer 会话与证据摘要）。
 - `mission_verdict(verdict, basis, reason?, fix?)`：仅映射中的 reviewer 会话可调。在协调者 journal 锁内会重新读映射，并要求：映射仍在且 coordinator/missionId 不变、任务当前 review 请求指向本 reviewer、映射摘要等于当前 review 摘要、重算的快照摘要仍等于它；`basis` 必须逐字引用目标原话；`object` 必须有 `reason` + `fix`。裁决带 `reviewerSessionId` 与 `digest` 写入 journal，随后清除映射。被取代/迟到的旧 reviewer 会得到 `NO_REVIEW_REQUEST`（映射已清，或当前 review 指向别的 reviewer）或 `REVIEW_STALE`（卡片变了）。摘要是对验收行（`id`、`covered`、`expired`）与证据行（`id`、`ref`、`tip`、`stale`、`self`）算出的 16 位十六进制 sha256，证据或覆盖一变，待定裁决即失效。
 - 重放时只接受 `reviewerSessionId` 与 `digest` 都匹配当前 review 请求的 `mission/verdict`；迟到或重放的旧裁决会被忽略，不会覆盖新一轮。
-- 门禁 `review: required`：`mission_close(delivered)` 需要当前摘要上的新鲜 `pass`；没有判定 → `REVIEW_REQUIRED`；判定过期 → `REVIEW_STALE`；异议 → `REVIEW_OBJECTED`；无通道 / 拉不起 reviewer → `REVIEW_UNAVAILABLE`。没有当前摘要上的新鲜 `pass` 时 `canClose` 为 `false`。
+- 检查 `review: required`：`mission_close(delivered)` 需要当前摘要上的新鲜 `pass`；没有判定 → `REVIEW_REQUIRED`；判定过期 → `REVIEW_STALE`；异议 → `REVIEW_OBJECTED`；无通道 / 拉不起 reviewer → `REVIEW_UNAVAILABLE`。没有当前摘要上的新鲜 `pass` 时 `canClose` 为 `false`。
 - 卡片/文本卡/导出显示复核状态（requested / passed / objected + 是否新鲜）。默认 `review: off`，`mission_review` 仍可手动发起。
 
 ## 界面降噪（v0.7）
@@ -96,7 +104,9 @@ model ── mission_start/plan/evidence/status/close/review/verdict ──► �
 - **任务条**（`conversation.input.dock`，order 11）：只在会话有进行中任务时显示——已全覆盖但未关闭的仍显示为「待确认交付」；无任务、空快照或已关闭（包括读回退到最新已关闭任务）都不显示。挂载时每 3 秒轮询一次（首次立即读；页面隐藏时跳过；读失败保留上一份快照）。关闭后在下一次轮询（约 3 秒内）消失。**绝不自己打开右侧栏标签页**：只有「打开任务卡」按钮调 `openTab`（侧栏不可用时静默忽略）。首次出现任务只显示任务条。
 - **面板**：仍是 2.5 秒轮询，隐藏时停，最新请求胜出；读取失败保留上一张卡并显示内嵌重试行；状态区 `aria-live`。
 
-## 兼容矩阵与 `scripts/compat.mjs`（v0.7）
+## 兼容矩阵与 `scripts/compat.mjs`（v0.7；v0.8 未改动）
+
+兼容矩阵在 v0.8 未改动：pinned DSH 版本仍是 `0.3.0-rc.4`，`scripts/compat.mjs` 接口不变，依赖版本不动。
 
 - `@deepseek-ai/dsh-typert-protocol` 是矩阵移动的唯一平台 devDependency；`@deepseek-ai/cordis` 保持声明的 peer/dev 范围，不做猜测。
 - `node scripts/compat.mjs --probe next alpha`：向 npm registry 查询包的 `dist-tags` 与 `versions`（优先缩写元数据，不支持时回退完整元数据），输出 `next=true|false` / `alpha=true|false`，并在 `$GITHUB_OUTPUT` 存在时追加同样内容。tag 缺失、目标不是合法语义版本、或 tag 指向的版本尚未发布 → `false` 并用 `::notice::` 说明原因；registry 不可达、5xx/429 重试后仍失败、或返回坏 JSON → 非零退出（对应 workflow 的「unexpected error is a failure」）。
@@ -105,33 +115,35 @@ model ── mission_start/plan/evidence/status/close/review/verdict ──► �
 
 ## 系统提示
 
-`ctx.systemPrompt.section({ name: 'mission-deck:usage', order: 16000 })`，会话级常驻一次（不是每步重复）：多步任务先冻结验收；需要计划时提交（`gate: user` 时等 `/deck approve`）；每完成可验证的一步就记证据（test/file/commit/review 为实测，note 不算；Git 仓库自动绑定 HEAD，无指纹不算覆盖，HEAD 变了标 stale）；需要时发起复核（`review: required` 需要新鲜 pass）；声称完成前查 `mission_status`；收尾 `mission_close`（`delivered` 需全覆盖并过门禁，`acceptance: user` 还要用户确认，否则 `partial` / `abandoned` 并写 summary）。一句话能答的问题不要开任务。提示保持简短；文档不承诺具体字数。
+`ctx.systemPrompt.section({ name: 'mission-deck:usage', order: 16000 })`，会话级常驻一次（不是每步重复）：多步任务先冻结验收；需要计划时调 `mission_plan` 记录（只记录，审批交给 DSH `/plan`，不阻塞证据与关闭）；每完成可验证的一步就记证据（test/file/commit/review 为实测，note 不算；Git 仓库自动绑定 HEAD，无指纹不算覆盖，HEAD 变了标 stale）；需要时发起复核（`review: required` 需要新鲜 pass）；声称完成前查 `mission_status`；收尾 `mission_close`（`delivered` 需全覆盖并通过配置的检查，`acceptance: user` 还要用户确认，否则 `partial` / `abandoned` 并写 summary）。一句话能答的问题不要开任务。提示保持简短；文档不承诺具体字数。
 
 ## 安全
 
 - 目录 `0700`、文件 `0600`；每次追加都会收紧已存在文件的权限。
 - 会话 id 只保留 `[A-Za-z0-9._-]` 并加 12 位 sha256 后缀，避免清洗碰撞与路径穿越。
 - 面板 Remote 的参数名是 `sessionId`，由网关按会话授权；服务不枚举会话、不接受路径。
-- `/deck` 除 `approve` / `reject` / `resume` 外只读。工具只追加 journal：除 reviewer 的裁决经映射写入协调者 journal 外，只写本会话 journal。归档卡与 reviewer 映射在同一 journal 目录下、`0600`。
-- 进程内按文件串行化（`withLock`）覆盖工具与 `/deck` 的读取-校验-追加，避免两个 open mission、重复 evidence id 或并发的计划批准；verdict 在锁内重新读映射并二次校验；重放拒绝与当前 review 请求不匹配的裁决。
+- `/deck` 除 `resume` 外只读。工具只追加 journal：除 reviewer 的裁决经映射写入协调者 journal 外，只写本会话 journal。归档卡与 reviewer 映射在同一 journal 目录下、`0600`。
+- 进程内按文件串行化（`withLock`）覆盖工具与 `/deck` 的读取-校验-追加，避免两个 open mission、重复 evidence id 或并发续接；verdict 在锁内重新读映射并二次校验；重放拒绝与当前 review 请求不匹配的裁决。
 - 插件自身不发起网络请求；`mission_review` 通过 Host 的 `subagents` 服务拉起 reviewer。reviewer 继承调用方的工具集——只读是简报要求，不是平台白名单。
 
 ## 已知限制
 
 - 复核子 agent 继承调用方的工具集（简报要求只读，但平台层未做工具白名单）；它的会话 id 只通过映射文件授权 `mission_verdict`，并绑定当前复核请求。
 - `mission_review` 每次只拉起一个 reviewer；新一次调用会取代旧 reviewer（清旧映射，迟到裁决被拒绝或忽略）。没有单独的取消命令；当前摘要已有新鲜 `pass` 时会直接返回、不再重复复核。
-- 续接只搬「目标 + 验收标准」，证据、计划、复核、历史全部重新开始；归档按任务 id 寻址，不按关键词搜索。
+- 续接搬「目标 + 验收标准 + 归档计划（记为 `recorded`）」，证据、复核、历史重新开始；归档按任务 id 寻址，不按关键词搜索。
 - 归档保留最近 100 张卡的索引行，Markdown 文件不自动清理。
 - 团队快照只是展示，不参与「已交付」判定；swarm 成员的 running/waiting 来自 board 自身记录的 `state`，不是实时 activity；上下文预算依赖 dsh-context 的 `contextTimeline`，冷会话读不到时隐藏；Tower 评审只读最近一条（按 round 最大），不展示发行/合并动作。
 - 覆盖需要已知 HEAD：非 Git 工作目录（或平台拿不到会话目录、回退到的宿主 cwd 也不是 Git 仓库）里实测证据不可验证，`delivered` 不可达；请用 `partial` / `abandoned`。模型可以省略 `tip`，但 Git 仓库里会自动绑定 HEAD，仓库外则不可验证——省略不再能绕过覆盖。
 - 显式 `tip` 只在 git 能回答的地方校验：Git 仓库里非提交 → `TIP_NOT_COMMIT`；仓库外按原样保存，但不可验证。校验走 `git rev-parse --verify <tip>^{commit}`，所以分支、tag 等 commit-ish 也会被接受并归一化为完整 sha。
-- 计划门禁与人类接受都是配置项（默认关）；开启后非交互会话里 `delivered` 会因 `ACCEPTANCE_UNAVAILABLE` 或等待批准而失败，此时应改用 `partial` / `abandoned`。`review: required` 而没有 reviewer 通道时，`mission_review` 报 `REVIEW_UNAVAILABLE`。
+- 人类接受是配置项（`acceptance: user`，默认 `auto`）；开启后非交互会话里 `delivered` 会因 `ACCEPTANCE_UNAVAILABLE` 失败，此时应改用 `partial` / `abandoned`。`review: required` 而没有 reviewer 通道时，`mission_review` 报 `REVIEW_UNAVAILABLE`。计划审批不是任务舱的配置项：要用 DSH plan mode（`/plan`）；任务舱不读取 plan-mode 状态，所以卡上的计划不等于用户批准。旧计划状态（`pending` / `approved` / `rejected`）只作历史展示，不决定任何事。
 - `/deck` 文本输出目前是中文；聊天卡与面板支持中英文。
 - 工具不强制模型调用；常驻提示是唯一压力，任务不存在时不会有任务条 / 面板 / 卡片凭空出现。
 - 卡片一次最多展示最近 6 条证据，完整记录在 journal 与 `/deck status`。
 - `/deck` 文本输出与 `mission_status` 的 HEAD 取自会话工作目录，只有平台拿不到会话目录时才回退宿主 cwd。
-- 已关闭任务在 `history` / `/deck list` 里的覆盖数按**当前 HEAD** 重新计算，可能低于归档卡记录的 close-time 覆盖（归档卡是关闭时快照）；这是已知的口径差异，留待 v0.8 冻结。
-- 工具用 `workingDirectory.ensure` 取会话目录，`/deck` 与面板用 `workingDirectory.get`；如果会话目录在运行中被删除且平台只在一侧修复，两者可能读到不同目录（罕见的边界）。
+- **覆盖冻结只作用于历史与 `/deck list`，不作用于被选中的已关闭主卡**：v0.8 起 `history` 行、`/deck list` 与归档卡保留关闭时的 covered/total；但已关闭任务自己的卡（`/deck status`、`/deck export`、面板、`mission_status`）仍按当前 HEAD 重新判断 `stale` / `不可验证` 验收行，因此 HEAD 变化后两者可能不同。旧日志没有冻结字段时，历史/list 也回退到当前 HEAD。
+- **账本投影暂缓（v0.8）**：账本没有投影进会话日志——DSH 不允许插件向会话日志追加新的事件类型，`appendPluginRecord` 只保留给 DSH 的实验包。journal 仍是唯一实时账本，跨会话续接靠归档卡；journal 丢失即丢实时任务卡历史（已归档到 `cards/` 的副本仍在）。是否重做留给 v0.9，视真实使用数据决定。
+- cwd 解析在 v0.8 已统一：工具用 `workingDirectory.ensure(agent)`；`/deck` 与面板有 live agent 时优先 `ensure`，拿不到 live agent 再回退 `get(session)`；异步解析在命令、面板与团队快照路径都会 await。当这些路径都拿不到目录（或 `ensure` 失败且会话查询落空）时，读取路径回退宿主 cwd——会话目录在运行中消失仍属于两者可能不一致的罕见边界。
+- 平台解析会话目录时的 `ensure` 可能修复缺失目录（平台副作用）；插件自身不写工作区，只写 journal / 归档 / reviewer 映射。
 
 ---
 

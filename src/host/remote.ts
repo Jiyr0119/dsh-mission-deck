@@ -25,7 +25,7 @@ import type { MissionStore } from './store'
  * @param store - journal to read.
  * @param sessionId - target session; empty is refused, not defaulted.
  * @param head - current HEAD sha, or null.
- * @param policy - close gates in effect; omitted means no gates.
+ * @param policy - close checks in effect; omitted means the default policy.
  * @returns the snapshot JSON the panel renders.
  */
 export async function missionSnapshotText(store: MissionStore, sessionId: string, head: string | null, policy?: ClosePolicy): Promise<string> {
@@ -40,20 +40,20 @@ export async function missionSnapshotText(store: MissionStore, sessionId: string
 
 /** Resolvers the panel channel needs from the Host. */
 export interface MissionDeckServiceOptions {
-  /** Working directory of a session, when its live Agent is known. */
-  readonly cwdOf?: (sessionId: string) => string | null
+  /** Working directory of a session, when its live Agent is known; sync or async. */
+  readonly cwdOf?: (sessionId: string) => string | null | Promise<string | null>
   /** Context budget of a session, when dsh-context is present. */
   readonly contextOf?: (sessionId: string) => ContextBudgetView | null
   /** Swarm board directory; defaults to `<DSH_HOME>/storages/swarm-board`. */
   readonly swarmStateDir?: string
-  /** Close gates in effect for the card (`gate` / `acceptance` / `review`); omitted means no gates. */
+  /** Close checks in effect for the card (`acceptance` / `review`); omitted means the default policy. */
   readonly policy?: () => ClosePolicy
 }
 
 /** Host half of the panel channel. */
 export class MissionDeckService extends TypertRemoteService {
   private readonly store: MissionStore
-  private readonly cwdOf: (sessionId: string) => string | null
+  private readonly cwdOf: (sessionId: string) => string | null | Promise<string | null>
   private readonly options: MissionDeckServiceOptions
 
   /**
@@ -77,7 +77,7 @@ export class MissionDeckService extends TypertRemoteService {
   @Remote
   async snapshot(sessionId: string, signal: AbortSignal): Promise<string> {
     signal.throwIfAborted()
-    const cwd = typeof sessionId === 'string' ? this.cwdOf(sessionId) : null
+    const cwd = typeof sessionId === 'string' ? await this.cwdOf(sessionId) : null
     return missionSnapshotText(this.store, sessionId, await headOf(cwd ?? process.cwd()), this.options.policy?.())
   }
 
