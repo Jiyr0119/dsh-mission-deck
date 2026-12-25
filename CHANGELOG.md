@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.8.1 — 2026-12-25
+
+**适配 DSH 0.3.0-rc.5（适配最新 RC）。** 平台 devDependency `@deepseek-ai/dsh-typert-protocol` 从 `0.3.0-rc.4` 对齐到 `0.3.0-rc.5`，`engines.dsh` 保持 `>=0.3.0-rc.1 <0.4.0-0`（semver 已接受 `0.3.0-rc.5`），`@deepseek-ai/cordis` 与 `@deepseek-ai/schemastery` 的声明范围不变；`scripts/compat.mjs` 与 `.github/workflows/compat.yml` 的 pinned 版本同步到 `0.3.0-rc.5`。
+
+### Changed
+
+- **rc.4 → rc.5 变更面已核对。** 对比 rc.4 与 rc.5 发布包：本插件用到的 Typert Remote 契约（`@deepseek-ai/dsh-typert-protocol` 的 `Remote` / `TypertRemoteService`、`@deepseek-ai/dsh-api-remotes`、`@deepseek-ai/dsh-client-remote-connection`）、右侧栏与输入框槽位（`sidebar.right.pane.tab`、`conversation.input.dock`）、聊天工具卡槽位（`tool.call.toolview`）、Client 注入包（`dsh-client-locale`、`dsh-client-ui-tool`、`dsh-client-ui-sidebar-right`、`dsh-client-ui-renderer`）及 Host 服务契约（`tools`、`commands`、`systemPrompt`、`subagents.startActivation`、`userQuestions.ask`、`workingDirectory.ensure/get`、`sessions`、`agent`）均无变化。`dsh-client-ui-tool` 仅调整了终端卡片对 pwsh 与「超时后转后台」结果的展示判断，`dsh-client-modules` 仅更新了构建 commit 标记，均与本插件无关。
+- **Docs and metadata.** README (EN/ZH), `docs/DETAIL` (EN/ZH) and `docs/COMPARISON` (EN/ZH) now name v0.8.1 and the rc.5 pinned compatibility leg; the v0.8 feature notes stay as written. Package version `0.8.1`; the v0.8 behavior, seven tools, config fields and boundaries are unchanged.
+
+### Verified
+
+- `pnpm install` 后实际安装 `@deepseek-ai/dsh-typert-protocol@0.3.0-rc.5`；`pnpm build`、`pnpm typecheck`、`pnpm test`（10 个文件、175 项测试）、`pnpm smoke`、`node scripts/compat.mjs --dsh 0.3.0-rc.5 --dry-run` 与 `--probe next alpha` 全部通过；构建后的 `lib/` 与源码一致。
+
 ## 0.8.0 — 2026-12-24
 
 ### Added

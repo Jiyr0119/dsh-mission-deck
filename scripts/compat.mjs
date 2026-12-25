@@ -67,7 +67,7 @@ Usage:
   node scripts/compat.mjs --dsh <version|dist-tag>
       Point package.json's ${PLATFORM_DEP} devDependency at a DSH version.
       Dist-tags (next, alpha, ...) are resolved through the registry; exact versions
-      (e.g. 0.3.0-rc.4) need no network. With an exact version, the pinned leg in
+      (e.g. 0.3.0-rc.5) need no network. With an exact version, the pinned leg in
       .github/workflows/compat.yml (name, --dsh argument, pinned-dsh comment) is
       synced to the same version. @deepseek-ai/cordis is left unchanged.
 
@@ -80,7 +80,7 @@ Options:
 
 Examples:
   node scripts/compat.mjs --probe next alpha
-  node scripts/compat.mjs --dsh 0.3.0-rc.4 --dry-run
+  node scripts/compat.mjs --dsh 0.3.0-rc.5 --dry-run
   node scripts/compat.mjs --dsh next
 `
 
@@ -173,7 +173,7 @@ function parseArgs(argv) {
       if (opts.mode !== null) fail(`--dsh cannot be combined with --${opts.mode}`, 'run one mode per invocation; see --help')
       const value = arg === '--dsh' ? argv[++i] : arg.slice('--dsh='.length)
       if (typeof value !== 'string' || value === '' || value.startsWith('-')) {
-        fail('--dsh needs a target version or dist-tag', 'for example: node scripts/compat.mjs --dsh 0.3.0-rc.4 or --dsh next')
+        fail('--dsh needs a target version or dist-tag', 'for example: node scripts/compat.mjs --dsh 0.3.0-rc.5 or --dsh next')
       }
       opts.mode = 'dsh'
       opts.dsh = value.trim()
@@ -474,20 +474,20 @@ async function runDsh(opts) {
     kind = 'version'
   } else {
     if (!DSH_TAG_RE.test(target)) {
-      fail(`"${target}" is neither an exact version nor a dist-tag`, 'pass a version like 0.3.0-rc.4, or a dist-tag like next or alpha')
+      fail(`"${target}" is neither an exact version nor a dist-tag`, 'pass a version like 0.3.0-rc.5, or a dist-tag like next or alpha')
     }
     const meta = await fetchPackument(opts)
     if (meta === null) {
-      fail(`${REGISTRY_PACKAGE} was not found on ${opts.registry}; cannot resolve dist-tag "${target}"`, `pass an exact version instead, for example --dsh 0.3.0-rc.4, or check --registry`)
+      fail(`${REGISTRY_PACKAGE} was not found on ${opts.registry}; cannot resolve dist-tag "${target}"`, `pass an exact version instead, for example --dsh 0.3.0-rc.5, or check --registry`)
     }
     const info = readPackument(meta, opts)
     const raw = info.distTags[target]
     const available = Object.keys(info.distTags).sort().join(', ') || 'none'
     if (typeof raw !== 'string' || raw === '') {
-      fail(`dist-tag "${target}" is missing for ${REGISTRY_PACKAGE} on ${opts.registry}`, `available dist-tags: ${available}; pass an exact version instead, for example --dsh 0.3.0-rc.4`)
+      fail(`dist-tag "${target}" is missing for ${REGISTRY_PACKAGE} on ${opts.registry}`, `available dist-tags: ${available}; pass an exact version instead, for example --dsh 0.3.0-rc.5`)
     }
     if (!isSemver(raw)) {
-      fail(`dist-tag "${target}" resolves to "${raw}", which is not a valid version`, 'pass an exact version instead, for example --dsh 0.3.0-rc.4')
+      fail(`dist-tag "${target}" resolves to "${raw}", which is not a valid version`, 'pass an exact version instead, for example --dsh 0.3.0-rc.5')
     }
     if (!isPublished(info, raw)) {
       fail(`dist-tag "${target}" points at ${raw}, which is not published on ${opts.registry}`, 'wait for the tag to be published, or pass an exact version that exists')

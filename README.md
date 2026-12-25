@@ -96,7 +96,7 @@ The plugin does not force tool calls. A short standing instruction is the pressu
 
 ## Roadmap
 
-Version history (npm has 0.2.1 and 0.4.0–0.6.4; v0.7 ships together with v0.8.0):
+Version history (npm has 0.2.1, 0.4.0–0.6.4 and 0.8.0; v0.7 ships together with v0.8.0):
 
 - v0.1: three tools, `/deck status`, chat card;
 - v0.2: `mission_close`, mission history, `/deck list` + `/deck export`, right-sidebar Missions panel, standing instruction;
@@ -108,7 +108,8 @@ Version history (npm has 0.2.1 and 0.4.0–0.6.4; v0.7 ships together with v0.8.
 
 Current:
 
-- **v0.8 (current)**: plans yield to DSH plan mode — `mission_plan` records only (`recorded`), approval is DSH `/plan`, and the v0.4 plan gate, `gate` setting and `/deck approve` / `/deck reject` commands are removed (breaking); `/deck resume` and `mission_start({ resumeFrom })` carry the archived plan as a recorded plan while evidence starts fresh; close-time coverage is frozen in `mission/closed` for `history` and `/deck list` (old journals fall back to the current HEAD; the closed mission's own card still follows HEAD); cwd resolution is unified (`workingDirectory.ensure` for tools, `ensure` then `get(session)` for `/deck` and the panel, async resolution wired); ledger projection is deferred (the journal stays the only live ledger — see Boundaries). Seven tools, `review: required`, `acceptance: user` and compat pinned `0.3.0-rc.4` are unchanged.
+- **v0.8.1 (current)**: DSH 0.3.0-rc.5 compatibility — the platform devDependency `@deepseek-ai/dsh-typert-protocol` moves from `0.3.0-rc.4` to `0.3.0-rc.5`; `engines.dsh` stays `>=0.3.0-rc.1 <0.4.0-0`, and the declared `@deepseek-ai/cordis` / `@deepseek-ai/schemastery` ranges are unchanged; the pinned version in `scripts/compat.mjs` and `.github/workflows/compat.yml` moves to `0.3.0-rc.5`; the Remote contract, sidebar/input slots, client injections and host service interfaces were checked against the rc.4 and rc.5 release packages and did not change, so behavior is identical to v0.8.
+- **v0.8**: plans yield to DSH plan mode — `mission_plan` records only (`recorded`), approval is DSH `/plan`, and the v0.4 plan gate, `gate` setting and `/deck approve` / `/deck reject` commands are removed (breaking); `/deck resume` and `mission_start({ resumeFrom })` carry the archived plan as a recorded plan while evidence starts fresh; close-time coverage is frozen in `mission/closed` for `history` and `/deck list` (old journals fall back to the current HEAD; the closed mission's own card still follows HEAD); cwd resolution is unified (`workingDirectory.ensure` for tools, `ensure` then `get(session)` for `/deck` and the panel, async resolution wired); ledger projection is deferred (the journal stays the only live ledger — see Boundaries). Seven tools, `review: required`, `acceptance: user` and compat pinned `0.3.0-rc.4` are unchanged (v0.8.0).
 
 Next:
 

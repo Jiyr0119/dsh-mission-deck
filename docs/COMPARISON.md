@@ -1,4 +1,4 @@
-# Mission Deck vs. Tower (and the neighbours) — v0.8
+# Mission Deck vs. Tower (and the neighbours) — v0.8.1
 
 If you have `dsh-tower` installed locally, the two overlap at exactly one idea — *a task is not done until it has evidence* — and differ everywhere else. Short version: **Tower is a control tower for git missions; Mission Deck is a receipt book for any session.**
 

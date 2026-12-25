@@ -1,4 +1,4 @@
-# Mission Deck — design notes (v0.8)
+# Mission Deck — design notes (v0.8.1)
 
 ## Why a contract, not another panel
 
@@ -104,14 +104,14 @@ Uncovered reasons are shown separately: `~ self-report` (note only), `! evidence
 - **Mission strip** (`conversation.input.dock`, order 11): shown only while the conversation has an open mission — a delivered-but-not-closed mission still shows as "Ready to close", while no mission, an empty snapshot or a closed mission hides it (including when a read falls back to the latest closed mission). It polls every 3 s while mounted (first read immediately, skipped while the document is hidden; a failed read keeps the previous snapshot). After close it disappears on the next poll (within about 3 s). It **never opens the sidebar tab by itself**: only the "Open card" button calls `openTab` (silently ignored if the sidebar is unavailable). First mission = strip only.
 - **Panel:** still 2.5 s, hidden pauses polling, latest request wins, a failed poll keeps the previous card and shows an inline retry; `aria-live` status region.
 
-## Compatibility matrix and `scripts/compat.mjs` (v0.7; unchanged in v0.8)
+## Compatibility matrix and `scripts/compat.mjs` (v0.7; pinned version aligned in v0.8.1)
 
-The compatibility matrix is unchanged in v0.8: the pinned DSH version stays `0.3.0-rc.4`, `scripts/compat.mjs` keeps its interface, and dependency versions do not move.
+The matrix interface is unchanged; v0.8.1 aligns the pinned DSH version from `0.3.0-rc.4` to `0.3.0-rc.5` (the `@deepseek-ai/dsh-typert-protocol` devDependency in `package.json` and the workflow's pinned leg move together), while `scripts/compat.mjs` keeps its interface.
 
 - `@deepseek-ai/dsh-typert-protocol` is the only platform devDependency the matrix moves; `@deepseek-ai/cordis` keeps its declared peer/dev range and is not guessed at.
 - `node scripts/compat.mjs --probe next alpha`: asks the npm registry for the package's `dist-tags` and `versions` (abbreviated metadata, with a full-metadata fallback), prints `next=true|false` / `alpha=true|false`, and appends the same lines to `$GITHUB_OUTPUT` when set. A missing tag, a non-semver target, or a tag whose version is not published is `false` plus a `::notice::` naming the reason; an unreachable registry, a 5xx/429 after retry, or malformed JSON exits non-zero (the workflow's "unexpected error is a failure").
 - `node scripts/compat.mjs --dsh <version|next|alpha>`: rewrites the platform devDependency in `package.json`. Dist-tags are resolved through the registry to a concrete version and must be published; exact versions need no network and are written as given. With an exact version, the pinned leg in `.github/workflows/compat.yml` (job name, `--dsh` argument, `# pinned-dsh:` comment) is synced to the same version; a tag target leaves the pinned leg untouched.
-- `--dry-run` reports planned changes without touching `package.json`, `compat.yml` or `$GITHUB_OUTPUT`; `--registry <url>` / `$npm_config_registry` override the registry; `--timeout <ms>` sets the per-request timeout; `--help` prints usage. The workflow pins `0.3.0-rc.4` (job `dsh pinned (0.3.0-rc.4)` and its `--dsh 0.3.0-rc.4` argument), matching the committed devDependency.
+- `--dry-run` reports planned changes without touching `package.json`, `compat.yml` or `$GITHUB_OUTPUT`; `--registry <url>` / `$npm_config_registry` override the registry; `--timeout <ms>` sets the per-request timeout; `--help` prints usage. The workflow pins `0.3.0-rc.5` (job `dsh pinned (0.3.0-rc.5)` and its `--dsh 0.3.0-rc.5` argument), matching the committed devDependency.
 
 ## System prompt
 

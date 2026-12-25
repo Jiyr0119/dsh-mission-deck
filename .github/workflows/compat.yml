@@ -17,7 +17,7 @@ name: Compatibility matrix
 # failure there is still red — nothing here uses `continue-on-error`.
 #
 # Pinned DSH version (kept in sync with package.json devDependency by scripts/compat.mjs):
-# pinned-dsh: 0.3.0-rc.4
+# pinned-dsh: 0.3.0-rc.5
 
 on:
   schedule:
@@ -53,7 +53,7 @@ jobs:
         run: node scripts/compat.mjs --probe next alpha
 
   pinned:
-    name: dsh pinned (0.3.0-rc.4)
+    name: dsh pinned (0.3.0-rc.5)
     # No `needs: probe`: the pinned leg is an exact version and must run even when a
     # moving tag is unavailable (or the probe itself fails).
     runs-on: ubuntu-latest
@@ -70,7 +70,7 @@ jobs:
       # Rewrites package.json: the platform devDependency (`dsh-typert-protocol`) to the
       # leg's exact DSH version. `cordis` keeps its declared peer/dev range.
       - name: Point the platform dependency at the leg
-        run: node scripts/compat.mjs --dsh 0.3.0-rc.4
+        run: node scripts/compat.mjs --dsh 0.3.0-rc.5
 
       # The lockfile still describes the pinned leg; this leg resolves its own tree.
       - run: pnpm install --no-frozen-lockfile

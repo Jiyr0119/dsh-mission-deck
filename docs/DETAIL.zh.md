@@ -1,4 +1,4 @@
-# 任务舱 · 设计说明（v0.8）
+# 任务舱 · 设计说明（v0.8.1）
 
 ## 为什么是「合同」而不是「面板」
 
@@ -104,14 +104,14 @@ model ── mission_start/plan/evidence/status/close/review/verdict ──► �
 - **任务条**（`conversation.input.dock`，order 11）：只在会话有进行中任务时显示——已全覆盖但未关闭的仍显示为「待确认交付」；无任务、空快照或已关闭（包括读回退到最新已关闭任务）都不显示。挂载时每 3 秒轮询一次（首次立即读；页面隐藏时跳过；读失败保留上一份快照）。关闭后在下一次轮询（约 3 秒内）消失。**绝不自己打开右侧栏标签页**：只有「打开任务卡」按钮调 `openTab`（侧栏不可用时静默忽略）。首次出现任务只显示任务条。
 - **面板**：仍是 2.5 秒轮询，隐藏时停，最新请求胜出；读取失败保留上一张卡并显示内嵌重试行；状态区 `aria-live`。
 
-## 兼容矩阵与 `scripts/compat.mjs`（v0.7；v0.8 未改动）
+## 兼容矩阵与 `scripts/compat.mjs`（v0.7；v0.8.1 对齐 pinned 版本）
 
-兼容矩阵在 v0.8 未改动：pinned DSH 版本仍是 `0.3.0-rc.4`，`scripts/compat.mjs` 接口不变，依赖版本不动。
+兼容矩阵接口未变；v0.8.1 把 pinned DSH 版本从 `0.3.0-rc.4` 对齐到 `0.3.0-rc.5`（`package.json` 的 `@deepseek-ai/dsh-typert-protocol` 与 workflow 的 pinned leg 同步），`scripts/compat.mjs` 接口不变。
 
 - `@deepseek-ai/dsh-typert-protocol` 是矩阵移动的唯一平台 devDependency；`@deepseek-ai/cordis` 保持声明的 peer/dev 范围，不做猜测。
 - `node scripts/compat.mjs --probe next alpha`：向 npm registry 查询包的 `dist-tags` 与 `versions`（优先缩写元数据，不支持时回退完整元数据），输出 `next=true|false` / `alpha=true|false`，并在 `$GITHUB_OUTPUT` 存在时追加同样内容。tag 缺失、目标不是合法语义版本、或 tag 指向的版本尚未发布 → `false` 并用 `::notice::` 说明原因；registry 不可达、5xx/429 重试后仍失败、或返回坏 JSON → 非零退出（对应 workflow 的「unexpected error is a failure」）。
 - `node scripts/compat.mjs --dsh <version|next|alpha>`：改写 `package.json` 的平台 devDependency。dist-tag 先经 registry 解析为具体版本并确认已发布；精确版本不需要联网，按原样写入。目标是精确版本时，同步 `.github/workflows/compat.yml` 的 pinned leg（job name、`--dsh` 参数、`# pinned-dsh:` 注释）；目标是 tag 时不动 pinned leg。
-- `--dry-run` 只报告计划改动，不写 `package.json`、`compat.yml` 或 `$GITHUB_OUTPUT`；`--registry <url>` / `$npm_config_registry` 可换 registry；`--timeout <ms>` 设单次请求超时；`--help` 打印用法。workflow 的 pinned 版本为 `0.3.0-rc.4`（job `dsh pinned (0.3.0-rc.4)` 与 `--dsh 0.3.0-rc.4`），与提交里的 devDependency 一致。
+- `--dry-run` 只报告计划改动，不写 `package.json`、`compat.yml` 或 `$GITHUB_OUTPUT`；`--registry <url>` / `$npm_config_registry` 可换 registry；`--timeout <ms>` 设单次请求超时；`--help` 打印用法。workflow 的 pinned 版本为 `0.3.0-rc.5`（job `dsh pinned (0.3.0-rc.5)` 与 `--dsh 0.3.0-rc.5`），与提交里的 devDependency 一致。
 
 ## 系统提示
 

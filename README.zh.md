@@ -96,7 +96,7 @@ v0.8 移除了 `gate` 配置，只剩五个配置项：计划只记录，计划�
 
 ## 路线图
 
-版本历史（npm 已有 0.2.1 与 0.4.0–0.6.4；v0.7 起随本批 v0.8.0 发布）：
+版本历史（npm 已有 0.2.1、0.4.0–0.6.4 与 0.8.0；v0.7 起随本批 v0.8.0 发布）：
 
 - v0.1：三个工具 + `/deck status` + 聊天内卡片；
 - v0.2：`mission_close` + 多任务历史 + `/deck list` + `/deck export` + 右侧栏「任务」面板 + 常驻提示；
@@ -108,7 +108,8 @@ v0.8 移除了 `gate` 配置，只剩五个配置项：计划只记录，计划�
 
 当前：
 
-- **v0.8（当前）**：计划让位 DSH plan mode——`mission_plan` 只记录（`recorded`），审批用 DSH `/plan`，v0.4 的计划门禁、`gate` 配置与 `/deck approve` / `/deck reject` 命令移除（breaking）；`/deck resume` 与 `mission_start({ resumeFrom })` 续接时带上归档计划（记为 `recorded`），证据仍从零开始；关闭时在 `mission/closed` 冻结 covered/total，`history` 与 `/deck list` 在 HEAD 变化后仍显示 close-time 覆盖（旧日志回退当前 HEAD；已关闭任务自己的卡仍按当前 HEAD 显示 stale/unverifiable）；cwd 统一（工具 `ensure(agent)`，`/deck` 与面板有 live agent 时优先 `ensure`、否则 `get(session)`，异步解析已接入）；账本投影暂缓（journal 仍是唯一实时账本，见「边界」）。七个工具、`review: required`、`acceptance: user` 与 pinned 的 `0.3.0-rc.4` 保持不变。
+- **v0.8.1（当前）**：适配 DSH 0.3.0-rc.5——平台 devDependency `@deepseek-ai/dsh-typert-protocol` 从 `0.3.0-rc.4` 对齐到 `0.3.0-rc.5`，`engines.dsh` 保持 `>=0.3.0-rc.1 <0.4.0-0`，`@deepseek-ai/cordis` / `@deepseek-ai/schemastery` 的声明范围不变；`scripts/compat.mjs` 与 `.github/workflows/compat.yml` 的 pinned 版本同步到 `0.3.0-rc.5`；Remote 契约、侧栏/输入框槽位、Client 注入与 Host 服务接口经 rc.4→rc.5 发布包核对无变化，功能与 v0.8 相同。
+- **v0.8**：计划让位 DSH plan mode——`mission_plan` 只记录（`recorded`），审批用 DSH `/plan`，v0.4 的计划门禁、`gate` 配置与 `/deck approve` / `/deck reject` 命令移除（breaking）；`/deck resume` 与 `mission_start({ resumeFrom })` 续接时带上归档计划（记为 `recorded`），证据仍从零开始；关闭时在 `mission/closed` 冻结 covered/total，`history` 与 `/deck list` 在 HEAD 变化后仍显示 close-time 覆盖（旧日志回退当前 HEAD；已关闭任务自己的卡仍按当前 HEAD 显示 stale/unverifiable）；cwd 统一（工具 `ensure(agent)`，`/deck` 与面板有 live agent 时优先 `ensure`、否则 `get(session)`，异步解析已接入）；账本投影暂缓（journal 仍是唯一实时账本，见「边界」）。七个工具、`review: required`、`acceptance: user` 与 pinned 的 `0.3.0-rc.4` 保持不变（v0.8.0）。
 
 下一步：
 
