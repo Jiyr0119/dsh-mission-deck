@@ -9,6 +9,10 @@
 [![Awesome DSH Plugin](https://awesome-dsh-plugin.com/badge.svg)](https://awesome-dsh-plugin.com)
 <!-- badges:end -->
 
+<p align="center">
+  ⭐ 顺手留颗 Star，作者能高兴一整天 &nbsp;·&nbsp; <a href="https://github.com/Jiyr0119/dsh-mission-deck">行，给你一颗 Star</a>
+</p>
+
 > 会话语义级任务卡：开任务时冻结验收标准，每交一次活记一条证据，实测证据在 Git 仓库自动绑定 HEAD、没有可验证指纹就标不可验证，HEAD 变了自动标 stale，关闭时校验覆盖。
 
 DSH 里最贵的一句话是「做完了」。任务舱不替你判断，它只做四件事：
@@ -108,7 +112,8 @@ v0.8 移除了 `gate` 配置，只剩五个配置项：计划只记录，计划�
 
 当前：
 
-- **v0.8.1（当前）**：适配 DSH 0.3.0-rc.5——平台 devDependency `@deepseek-ai/dsh-typert-protocol` 从 `0.3.0-rc.4` 对齐到 `0.3.0-rc.5`，`engines.dsh` 保持 `>=0.3.0-rc.1 <0.4.0-0`，`@deepseek-ai/cordis` / `@deepseek-ai/schemastery` 的声明范围不变；`scripts/compat.mjs` 与 `.github/workflows/compat.yml` 的 pinned 版本同步到 `0.3.0-rc.5`；Remote 契约、侧栏/输入框槽位、Client 注入与 Host 服务接口经 rc.4→rc.5 发布包核对无变化，功能与 v0.8 相同。
+- **v0.8.2（当前）**：给一颗 Star 引导——右侧栏「任务」面板底部新增一行本地化的 `star.ask` + `star.cta`（中文 / 英文），在新标签页打开本仓库 GitHub 主页；README 顶部新增居中 Star CTA。链接是普通外链，点击不联网、不写文件、不触发 Remote。任务卡行为、七个工具、配置项与依赖相对 v0.8.1 均不变。
+- **v0.8.1**：适配 DSH 0.3.0-rc.5——平台 devDependency `@deepseek-ai/dsh-typert-protocol` 从 `0.3.0-rc.4` 对齐到 `0.3.0-rc.5`，`engines.dsh` 保持 `>=0.3.0-rc.1 <0.4.0-0`，`@deepseek-ai/cordis` / `@deepseek-ai/schemastery` 的声明范围不变；`scripts/compat.mjs` 与 `.github/workflows/compat.yml` 的 pinned 版本同步到 `0.3.0-rc.5`；Remote 契约、侧栏/输入框槽位、Client 注入与 Host 服务接口经 rc.4→rc.5 发布包核对无变化，功能与 v0.8 相同。
 - **v0.8**：计划让位 DSH plan mode——`mission_plan` 只记录（`recorded`），审批用 DSH `/plan`，v0.4 的计划门禁、`gate` 配置与 `/deck approve` / `/deck reject` 命令移除（breaking）；`/deck resume` 与 `mission_start({ resumeFrom })` 续接时带上归档计划（记为 `recorded`），证据仍从零开始；关闭时在 `mission/closed` 冻结 covered/total，`history` 与 `/deck list` 在 HEAD 变化后仍显示 close-time 覆盖（旧日志回退当前 HEAD；已关闭任务自己的卡仍按当前 HEAD 显示 stale/unverifiable）；cwd 统一（工具 `ensure(agent)`，`/deck` 与面板有 live agent 时优先 `ensure`、否则 `get(session)`，异步解析已接入）；账本投影暂缓（journal 仍是唯一实时账本，见「边界」）。七个工具、`review: required`、`acceptance: user` 与 pinned 的 `0.3.0-rc.4` 保持不变（v0.8.0）。
 
 下一步：

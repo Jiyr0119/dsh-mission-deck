@@ -21,6 +21,9 @@ import type { MissionSnapshot, TeamView } from '../shared'
 /** How often the panel re-reads the card while it is open. */
 const POLL_MS = 2500
 
+/** Repository the Star CTA points at. A plain external link: no request, no Remote call. */
+const REPO_URL = 'https://github.com/Jiyr0119/dsh-mission-deck'
+
 const COLORS = {
   muted: 'var(--dsw-alias-text-secondary, #98a1b2)',
   faint: 'var(--dsw-alias-text-tertiary, #6b7383)',
@@ -264,6 +267,46 @@ export function MissionPanel(props: PanelProps): JSX.Element {
             </button>
           </div>
         )}
+      </div>
+
+      <div
+        data-dsh-mission-star
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          flexWrap: 'wrap',
+          gap: 8,
+          marginTop: 'auto',
+          paddingTop: 10,
+          borderTop: `1px solid ${COLORS.line}`,
+        }}
+      >
+        <span style={{ flex: '1 1 160px', minWidth: 0, fontSize: 12, lineHeight: 1.5, color: COLORS.muted }}>
+          {t('star.ask')}
+        </span>
+        <a
+          href={REPO_URL}
+          target="_blank"
+          rel="noreferrer"
+          style={{
+            flex: 'none',
+            display: 'inline-flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            height: 28,
+            padding: '0 12px',
+            border: `1px solid ${COLORS.line}`,
+            borderRadius: 8,
+            background: 'transparent',
+            color: COLORS.accent,
+            fontSize: 12,
+            textDecoration: 'none',
+            whiteSpace: 'nowrap',
+            cursor: 'pointer',
+          }}
+        >
+          {t('star.cta')}
+        </a>
       </div>
     </div>
   )

@@ -12,6 +12,8 @@ export type Dictionary = Record<string, string>
 /** All dictionaries, keyed by locale id. */
 export const DICTS: Record<(typeof LOCALE_IDS)[number], Dictionary> = {
   en: {
+    'star.ask': '⭐ Drop a Star if it helped — it makes the author\'s day',
+    'star.cta': '★ Give a Star',
     'card.running': 'reading the mission card…',
     'card.empty': 'No mission in this conversation yet.',
     'card.frozen': 'goal frozen',
@@ -68,6 +70,8 @@ export const DICTS: Record<(typeof LOCALE_IDS)[number], Dictionary> = {
     'status.abandoned': 'Abandoned',
   },
   zh: {
+    'star.ask': '⭐ 顺手留颗 Star，作者能高兴一整天',
+    'star.cta': '★ 给一颗 Star',
     'card.running': '正在读取任务卡…',
     'card.empty': '这个会话还没有任务。',
     'card.frozen': '目标已冻结',

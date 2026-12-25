@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.8.2 — 2026-12-25
+
+**给一颗 Star 引导（Star prompt）。** 右侧栏任务面板底部新增一行本地化的 `star.ask` + `star.cta` 外链，指向本仓库 GitHub 主页；README 中英文顶部新增居中 Star CTA。纯前端外链：点击不联网、不写文件、不触发 Remote；任务卡行为、七个工具、配置项与依赖均不变。
+
+### Added
+
+- **Panel Star row.** `MissionPanel` now renders one localized prompt (`star.ask`) and a plain anchor CTA (`star.cta`) as its last block — after the team section and the stale-read/error block, outside the `aria-live` region. It follows the existing inline-style + `COLORS` conventions, wraps on narrow widths, and opens `https://github.com/Jiyr0119/dsh-mission-deck` in a new tab with `target="_blank"` and `rel="noreferrer"` (the native `:focus-visible` outline is left untouched). The link is a plain `<a>`: no request, no file write, no Remote call.
+- **zh/en dictionaries.** `src/client/locales.ts` gains `star.ask` / `star.cta` in both shipped locales, with the exact explorer copy (`⭐ 顺手留颗 Star，作者能高兴一整天` / `★ 给一颗 Star`; `⭐ Drop a Star if it helped — it makes the author's day` / `★ Give a Star`); every other key set is unchanged and `en`/`zh` stay in parity.
+- **README Star CTA.** `README.md` and `README.zh.md` now start with a centered Star call-to-action after the badges block, linking to this repository (`★ Give a Star` / `行，给你一颗 Star`).
+- **Tests.** New `test/panel.test.tsx` (6 tests) asserts the Star link target (`https://github.com/Jiyr0119/dsh-mission-deck`, `target="_blank"`, `rel="noreferrer"`), the `star.ask`/`star.cta` keys, zh/en parity and exact copy, the link is a plain anchor with no handler or Remote call, and the row sits last — after the team section and stale-read block (and renders even with no session selected).
+
+### Changed
+
+- Package version `0.8.1` → `0.8.2`. README current-version notes, `docs/DETAIL` (EN/ZH, plus a one-line note in the panel bullet) and `docs/COMPARISON` (EN/ZH) titles now name v0.8.2; historical v0.8.1 entries are left as written. No behavior, tool, config, dependency or platform-compatibility change.
+
+### Verified
+
+- `pnpm install --frozen-lockfile`（Already up to date，锁文件未变）、`pnpm run build`、`pnpm run typecheck`、`pnpm test`（11 个文件、181 项测试）与 `pnpm run smoke` 全部通过；`lib/client.js` 重新构建并包含新的词典与 Star 行，连续两次构建哈希一致，其余 tracked 产物与源码一致。
+
 ## 0.8.1 — 2026-12-25
 
 **适配 DSH 0.3.0-rc.5（适配最新 RC）。** 平台 devDependency `@deepseek-ai/dsh-typert-protocol` 从 `0.3.0-rc.4` 对齐到 `0.3.0-rc.5`，`engines.dsh` 保持 `>=0.3.0-rc.1 <0.4.0-0`（semver 已接受 `0.3.0-rc.5`），`@deepseek-ai/cordis` 与 `@deepseek-ai/schemastery` 的声明范围不变；`scripts/compat.mjs` 与 `.github/workflows/compat.yml` 的 pinned 版本同步到 `0.3.0-rc.5`。
