@@ -1,4 +1,4 @@
-# Mission Deck — design notes (v0.8.2)
+# Mission Deck — design notes (v0.8.3)
 
 ## Why a contract, not another panel
 
@@ -102,7 +102,7 @@ Uncovered reasons are shown separately: `~ self-report` (note only), `! evidence
 - **Chat full card.** Acceptance rows use `✓ / ! / ~ / ? / ○` (covered / expired / self-report / unverifiable / no evidence); evidence rows show kind, ref, tip and a meta label (`stale` / "Unverifiable" / `self-report`); the counts line includes the unverifiable count; stale and unverifiable rows get the amber highlight. English labels: "Unverifiable". The same full card is used inside the sidebar panel.
 - **Text card and Markdown export.** `/deck status` prints `?` + `未绑定指纹（不可验证）`, evidence flag `[不可验证]` and a `不可验证` count; the Markdown export uses `❓ 不可验证` and the evidence state `不可验证`.
 - **Mission strip** (`conversation.input.dock`, order 11): shown only while the conversation has an open mission — a delivered-but-not-closed mission still shows as "Ready to close", while no mission, an empty snapshot or a closed mission hides it (including when a read falls back to the latest closed mission). It polls every 3 s while mounted (first read immediately, skipped while the document is hidden; a failed read keeps the previous snapshot). After close it disappears on the next poll (within about 3 s). It **never opens the sidebar tab by itself**: only the "Open card" button calls `openTab` (silently ignored if the sidebar is unavailable). First mission = strip only.
-- **Panel:** still 2.5 s, hidden pauses polling, latest request wins, a failed poll keeps the previous card and shows an inline retry; `aria-live` status region. Since v0.8.2 the panel ends with one localized `star.ask` + `star.cta` row linking to the GitHub repository (`target="_blank"`, `rel="noreferrer"`) in the same inline-style + `COLORS` conventions; it is a plain external anchor with no request, file write or Remote side effect.
+- **Panel:** still 2.5 s, hidden pauses polling, latest request wins, a failed poll keeps the previous card and shows an inline retry; `aria-live` status region. Since v0.8.3 the client reads the mounted Remote face through `MISSION_NAMESPACE` instead of a hardcoded `mission` property, so the panel and composer strip get real snapshots again. Since v0.8.2 the panel ends with one localized `star.ask` + `star.cta` row linking to the GitHub repository (`target="_blank"`, `rel="noreferrer"`) in the same inline-style + `COLORS` conventions; it is a plain external anchor with no request, file write or Remote side effect.
 
 ## Compatibility matrix and `scripts/compat.mjs` (v0.7; pinned version aligned in v0.8.1)
 

@@ -1,5 +1,5 @@
 /**
- * The `mission` Typert Remote service, used by the right-sidebar panel.
+ * The `jiyr0119MissionDeck` Typert Remote service, used by the right-sidebar panel.
  *
  * One unary method: `snapshot(sessionId)`. The parameter is named `sessionId` on
  * purpose — the gateway's default resource resolver authorizes a call by the session it

@@ -112,7 +112,8 @@ v0.8 移除了 `gate` 配置，只剩五个配置项：计划只记录，计划�
 
 当前：
 
-- **v0.8.2（当前）**：给一颗 Star 引导——右侧栏「任务」面板底部新增一行本地化的 `star.ask` + `star.cta`（中文 / 英文），在新标签页打开本仓库 GitHub 主页；README 顶部新增居中 Star CTA。链接是普通外链，点击不联网、不写文件、不触发 Remote。任务卡行为、七个工具、配置项与依赖相对 v0.8.1 均不变。
+- **v0.8.3（当前）**：修复右侧栏任务面板一直显示「读取任务卡失败：the mission channel is still mounting」——客户端按 `remote.[MISSION_NAMESPACE]` 等待，却写死读取 `.mission` 属性，导致 face 永远是 `null`；现改为读取 `remote[MISSION_NAMESPACE]`（`jiyr0119MissionDeck`）。新增 client apply 接线回归测试。v0.8.2 的 Star 引导与其余行为不变。
+- **v0.8.2**：给一颗 Star 引导——右侧栏「任务」面板底部新增一行本地化的 `star.ask` + `star.cta`（中文 / 英文），在新标签页打开本仓库 GitHub 主页；README 顶部新增居中 Star CTA。链接是普通外链，点击不联网、不写文件、不触发 Remote。任务卡行为、七个工具、配置项与依赖相对 v0.8.1 均不变。
 - **v0.8.1**：适配 DSH 0.3.0-rc.5——平台 devDependency `@deepseek-ai/dsh-typert-protocol` 从 `0.3.0-rc.4` 对齐到 `0.3.0-rc.5`，`engines.dsh` 保持 `>=0.3.0-rc.1 <0.4.0-0`，`@deepseek-ai/cordis` / `@deepseek-ai/schemastery` 的声明范围不变；`scripts/compat.mjs` 与 `.github/workflows/compat.yml` 的 pinned 版本同步到 `0.3.0-rc.5`；Remote 契约、侧栏/输入框槽位、Client 注入与 Host 服务接口经 rc.4→rc.5 发布包核对无变化，功能与 v0.8 相同。
 - **v0.8**：计划让位 DSH plan mode——`mission_plan` 只记录（`recorded`），审批用 DSH `/plan`，v0.4 的计划门禁、`gate` 配置与 `/deck approve` / `/deck reject` 命令移除（breaking）；`/deck resume` 与 `mission_start({ resumeFrom })` 续接时带上归档计划（记为 `recorded`），证据仍从零开始；关闭时在 `mission/closed` 冻结 covered/total，`history` 与 `/deck list` 在 HEAD 变化后仍显示 close-time 覆盖（旧日志回退当前 HEAD；已关闭任务自己的卡仍按当前 HEAD 显示 stale/unverifiable）；cwd 统一（工具 `ensure(agent)`，`/deck` 与面板有 live agent 时优先 `ensure`、否则 `get(session)`，异步解析已接入）；账本投影暂缓（journal 仍是唯一实时账本，见「边界」）。七个工具、`review: required`、`acceptance: user` 与 pinned 的 `0.3.0-rc.4` 保持不变（v0.8.0）。
 

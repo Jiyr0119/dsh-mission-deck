@@ -3,8 +3,8 @@
  *
  * Third-party namespaces are not statically known to the client bundle, so the plugin
  * mounts its own Host-for-Client contribution: `ctx.remote.$mount(contribution)`. Once
- * mounted, the namespace appears as `ctx.remote.mission`, which is how the panel waits
- * for it instead of racing the mount.
+ * mounted, the namespace appears as `ctx.remote[MISSION_NAMESPACE]`, which is how the
+ * panel waits for it instead of racing the mount.
  *
  * The descriptor is handwritten because the official Typert generator only supports the
  * DSH monorepo layout. The invocation shape is the generated one: a strict codec
@@ -12,7 +12,7 @@
  *
  * @module @jiyr0119/dsh-mission-deck/client/remote
  */
-import { type MissionSnapshot, type TeamView } from '../shared';
+import { MISSION_NAMESPACE, type MissionSnapshot, type TeamView } from '../shared';
 /** One Remote failure as it crosses the wire. */
 export interface RemoteFailureLike {
     readonly code?: string;
@@ -43,7 +43,7 @@ export interface MissionFace {
 /** Structural subset of `ctx.remote` used by this plugin. */
 export interface RemoteLike {
     $mount(contribution: unknown): Promise<() => Promise<void>>;
-    readonly mission?: MissionFace;
+    readonly [MISSION_NAMESPACE]?: MissionFace;
 }
 /** Host-for-Client contribution consumed by `ctx.remote.$mount()`. */
 export interface MissionContribution {

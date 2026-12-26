@@ -6,7 +6,8 @@
  *    instead of a raw JSON row;
  * 2. a right-sidebar tab (v0.2): `sidebarRightTabs.register` declares the tab type and
  *    the keyed `sidebar.right.pane.tab` slot renders the live card for the current
- *    session, read through the plugin's own Typert Remote namespace.
+ *    session, read through the plugin's own Typert Remote namespace
+ *    (`ctx.remote[MISSION_NAMESPACE]`).
  *
  * Slot writes go through `registerSlot()`, which owns the explicit priority, the
  * duplicate-apply guard and the catch that keeps a delayed-declaration failure from
@@ -198,10 +199,11 @@ export function apply(ctx: CtxLike): void {
       })
     })
     // Two names on purpose: `remote` to read the parent, the namespaced service so this
-    // callback runs only after the namespace service itself exists.
+    // callback runs only after the namespace service itself exists. Read the property
+    // through MISSION_NAMESPACE too: the namespace is not the literal 'mission'.
     ctx.inject(['remote', `remote.${MISSION_NAMESPACE}`], (scope) => {
       const scoped = scope as unknown as { remote?: RemoteLike; effect(fn: () => () => void): void }
-      const mounted = scoped.remote?.mission
+      const mounted = scoped.remote?.[MISSION_NAMESPACE]
       if (mounted === undefined) return
       face = mounted
       scoped.effect(() => () => { face = null })

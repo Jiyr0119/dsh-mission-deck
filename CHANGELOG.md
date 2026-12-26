@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.8.3 — 2026-12-26
+
+**修复右侧栏任务面板无法读取任务卡。** 客户端按命名空间常量等待 Remote 服务，但读取挂载后的 face 时写死了旧属性 `.mission`，而实际命名空间在 v0.2 已改为 `jiyr0119MissionDeck`，面板与输入框任务条永远得到 `face === null`，面板一直显示「读取任务卡失败：the mission channel is still mounting」。现改为按 `MISSION_NAMESPACE` 读取；新增 `client apply` 接线回归测试（面板 + 输入框任务条），旧代码下两项测试均失败，修复后通过。
+
+### Fixed
+
+- **任务面板永远停在“still mounting”。** `src/client/index.tsx` 读取 `scoped.remote?.mission` 改为 `scoped.remote?.[MISSION_NAMESPACE]`（`jiyr0119MissionDeck`）；`RemoteLike` 的命名空间属性同步改为计算属性，避免再写死。自 b5e5854 改名以来，面板与任务条对 Host 的读取全部回落到 `no-remote` 的提示。
+- **回归测试。** 新增 `test/client-apply.test.ts`：用最小 Cordis/slots harness 跑 `apply()`，断言 `sidebar.right.pane.tab` 与 `conversation.input.dock` 的注入快照能读到 fake face；fixture 只提供 `[MISSION_NAMESPACE]`、不提供 `.mission`，旧实现会红。
+
+### Changed
+
+- Package version `0.8.2` → `0.8.3`；README 当前版本说明、`docs/DETAIL`（中英）与 `docs/COMPARISON`（中英）标题更新到 v0.8.3，历史 v0.8.2 条目保留。无工具、配置项、依赖或 DSH 契约变化。
+
+### Verified
+
+- `pnpm typecheck`、`pnpm test`（12 个文件、183 项）、`pnpm build`、`pnpm smoke` 全部通过，`lib/` 重新构建；在隔离的 DSH 0.3.0-rc.5 web 环境用真实浏览器对比修复前后：修复前复现同一报错，修复后面板显示真实任务卡、控制台无错误。
+
 ## 0.8.2 — 2026-12-25
 
 **给一颗 Star 引导（Star prompt）。** 右侧栏任务面板底部新增一行本地化的 `star.ask` + `star.cta` 外链，指向本仓库 GitHub 主页；README 中英文顶部新增居中 Star CTA。纯前端外链：点击不联网、不写文件、不触发 Remote；任务卡行为、七个工具、配置项与依赖均不变。
