@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.9.3 — 2026-12-28
+
+**适配 DSH 0.4.0-rc.1：客户端 Remote 关联服务键迁到 `remote:jiyr0119MissionDeck`，平台依赖、engines 与兼容矩阵对齐 0.4.0-rc.1。**
+
+### Changed
+
+- **平台与依赖。** `package.json` 版本 `0.9.2` → `0.9.3`；`engines.dsh` 升到 `>=0.4.0-rc.1 <0.5.0-0`（接受 0.4.0-rc.1，仍只声明一个发布线）；`@deepseek-ai/cordis` 的 peer/dev 范围从 `~4.2.0` 升到 `~4.3.0`；平台 devDependency `@deepseek-ai/dsh-typert-protocol` 从 `0.3.0-rc.5` 升到 `0.4.0-rc.1`；`pnpm-lock.yaml` 重新解析到 `cordis@4.3.0`、`dsh-typert-protocol@0.4.0-rc.1` 及其依赖。`@deepseek-ai/schemastery` 保持 `^3.19.0`（该范围已覆盖 0.4.0-rc.1 自带的 3.21.0；升级指南没有要求变更，本插件只把它用于 `Config` schema）。
+- **客户端 Remote 关联服务键（0.4 破坏面）。** DSH 0.4 用 `:` 而非 `.` 解析关联 Cordis 服务键。`src/client/index.tsx` 的注入从 `ctx.inject(['remote', 'remote.jiyr0119MissionDeck'], …)` 改为 `ctx.inject(['remote', 'remote:jiyr0119MissionDeck'], …)`；读取已挂载 face 的属性访问仍为 `scope.remote[MISSION_NAMESPACE]`（即 `ctx.remote.jiyr0119MissionDeck`），Host 侧 `@Remote` 服务、`remote.$mount` 贡献与 `snapshot`/`team` 方法均未变。0.4 运行时仍兼容旧 `.` 键，但本插件不再依赖该临时兼容层；`test/client-apply.test.ts` 的 harness 只提供 `remote:` 键，并新增断言确认注入使用冒号键且不再出现 `remote.`。
+- **0.4 其余变更面核对（均不适用/无需改动）。** 逐项核对 0.4.0-rc.1 升级指南：本插件不使用 `Workspace.path` / `workspace/follow` / `workspaceFiles` / `workspace.rename` / `workspace/session-stop`；不注入 `timer` / `std:timer`（只使用 Node/浏览器全局 `setTimeout`/`setInterval`）；不调用 `ctx.on()`/`ctx.once()`（无布尔 `prepend`）；不使用 `agentLoop.create`、`agentCarrier`、`parentAgentOptionsForDelegation`、`jobs`/`detached`、`forge`、`sessionSearch`、`newFilePreview`、会话滚动标记或 transcript 宽度变量。复核子 agent 仍通过 `subagents.startActivation({ provider, label, parent, delivery: 'parent', signal, prompt })` 启动；`sessionQuery.observeSession`、`sessionProjections.getProjections`、`tokenMeter.contextPressure`、`subagents.listDescendants`、`userQuestions.ask`、`tools.register`、`commands.register`、`systemPrompt.section` 与 `workingDirectory.ensure/get` 均按 0.4.0-rc.1 发布包核对，读取形状未变。
+- **会话面板与保留 id。** `conversation.session.panel.section` 仍使用 id `mission-deck`（`order: 1000`），没有注册到 `conversation.session.panel.environment.row`，也没有使用保留 id `environment`；0.4.0-rc.1 仍发出 `openMissionAside` 与浮动卡片依赖的 `data-session-panel-toggle`、`data-session-panel-section`、`data-section-collapsed`、`data-section-collapse`、`data-session-panel-row`、`data-row-part` 标记，`test/client-apply.test.ts` 增加断言防回退。
+- **输入区宽度变量保留。** `--dsh-composer-card-max-width` 仅由 `conversation.input.dock` 里的任务条读取；0.4 只在 Chat 正文的消息列重置内容宽度变量，指南明确输入区及其停靠区不受影响，因此保留该变量与现有宽度公式；聊天卡（`tool.call.toolview`）不读取 `--dsh-chat-content-width` 或 `--dsh-composer-card-max-width`。
+- **兼容矩阵与文档。** `.github/workflows/compat.yml` 的 pinned leg（注释、job 名、`--dsh` 参数）与 `scripts/compat.mjs` 的示例/提示从 `0.3.0-rc.5` 同步到 `0.4.0-rc.1`；README（中英）、`docs/DETAIL`（中英）、`docs/COMPARISON`（中英）版本与兼容矩阵说明更新到 v0.9.3 / 0.4.0-rc.1。`test/assembly.test.ts` 新增发布元数据断言（版本、engines、cordis/平台 devDependency、compat pinned、README/CHANGELOG/docs 版本一致）。
+
+### Unchanged
+
+- 七个工具、`/deck` 子命令、五项配置、journal 位置与格式、归档与复核映射、关闭/证据/复核判定、Remote `snapshot`/`team` 契约以及只读界面行为均未变；没有新增依赖或网络调用。
+
+### Verified
+
+- `pnpm install --registry=https://registry.npmmirror.com` 后实际安装 `@deepseek-ai/cordis@4.3.0`、`@deepseek-ai/dsh-typert-protocol@0.4.0-rc.1`。
+- `pnpm typecheck`、`pnpm test`（14 个文件、211 项）、`pnpm build`、`pnpm smoke`（新增校验 `typertRemote` 命名空间与 `snapshot`/`team` 两个 `@Remote` 标记）、`node scripts/compat.mjs --dsh 0.4.0-rc.1 --dry-run`、`git diff --check` 全部通过。
+- 对照 0.4.0-rc.1 发布包核对了本插件实际用到的 Remote/Gateway、Session panel、sidebar-right、tool view、tools、commands、systemPrompt、subagent、userQuestions、sessionQuery、sessionProjections、tokenMeter 与 workingDirectory 契约，并确认 workspace 相关变更不适用于本插件；未在真实浏览器或桌面 profile 中重新运行 Web 会话，UI 表现沿用 v0.9.2 的浏览器验证。
+
 ## 0.9.2 — 2026-12-28
 
 **悬浮面板任务卡改为原生 DSH 尺寸与可折叠分组，排在所有面板区块之后。**

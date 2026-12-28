@@ -1,4 +1,4 @@
-# 任务舱 · 设计说明（v0.9.2）
+# 任务舱 · 设计说明（v0.9.3）
 
 ## 为什么是「合同」而不是「面板」
 
@@ -23,7 +23,7 @@ model ── mission_start/plan/evidence/status/close/review/verdict ──► �
 - 读到坏行会跳过并计数，不会让工具调用失败。
 - `/deck` 是同一本 journal 之上的薄层：`status`、`list`、`export`、`plan`、`cards`、`help` 只读；`resume` 追加 journal（用户动作，不是工具）。计划审批不再是 `/deck` 的动作：v0.8 移除了计划门禁与 `/deck approve` / `/deck reject` 命令（breaking），需要审批用 DSH 的 plan mode（`/plan`）。所有子命令都在工具所用的同一个进程内会话锁下运行（`withLock(store.fileFor(sessionId))`）。
 - **工作目录（v0.8）**：工具用 `workingDirectory.ensure(agent)` 解析调用方 agent 的目录；`/deck` 与面板先找 live agent 并优先 `ensure`，拿不到 live agent 再回退 `workingDirectory.get(session)`。`cwdOf` 可以返回 Promise，命令、面板与团队快照路径都会 await，因此 `/deck`、面板与工具读到同一个目录。HEAD 也取自该目录（`cwdOf(...)`，只有平台拿不到会话目录时才回退 `process.cwd()`）。
-- 面板走插件自己的 Typert Remote 命名空间 `jiyr0119MissionDeck`：`snapshot(sessionId)` 返回任务卡 JSON，`team(sessionId)` 返回只读邻居。`sessionId` 由网关按会话授权，服务不枚举会话、不接受路径。面板与 `/deck` 都把实时关闭策略传给 `snapshotOf`，所以 `canClose` 与状态标签和 `mission_close` 一致。
+- 面板走插件自己的 Typert Remote 命名空间 `jiyr0119MissionDeck`，v0.9.3 起等待的关联 Cordis 服务键是 `remote:jiyr0119MissionDeck`（DSH 0.4 的关联服务键使用 `:`；属性访问仍是 `ctx.remote.jiyr0119MissionDeck`）：`snapshot(sessionId)` 返回任务卡 JSON，`team(sessionId)` 返回只读邻居。`sessionId` 由网关按会话授权，服务不枚举会话、不接受路径。面板与 `/deck` 都把实时关闭策略传给 `snapshotOf`，所以 `canClose` 与状态标签和 `mission_close` 一致。
 - **journal 是唯一实时账本（v0.8）**：账本没有投影进会话日志——DSH 不允许插件向会话日志追加新的事件类型，`appendPluginRecord` 只保留给 DSH 的实验包；跨会话续接靠归档卡（`cards/`）。详见「已知限制」。
 
 ## 状态与词表
@@ -131,14 +131,22 @@ model ── mission_start/plan/evidence/status/close/review/verdict ──► �
 - **任务条**（`conversation.input.dock`，order 11）：只在会话有进行中任务时显示——已全覆盖但未关闭的仍显示为「待确认交付」；无任务、空快照或已关闭（包括读回退到最新已关闭任务）都不显示。挂载时每 3 秒轮询一次（首次立即读；页面隐藏时跳过；读失败保留上一份快照）。关闭后在下一次轮询（约 3 秒内）消失。**绝不自己打开右侧栏标签页**：只有「打开任务卡」按钮调 `openTab`（侧栏不可用时静默忽略）。首次出现任务只显示任务条。
 - **面板**：仍是 2.5 秒轮询，隐藏时停，最新请求胜出；读取失败保留上一张卡并显示内嵌重试行；`aria-live` 只播报紧凑状态。v0.8.3 起客户端按 `MISSION_NAMESPACE` 读取已挂载的 Remote face，不再写死 `mission` 属性；v0.9 在此基础上重排版面，并把 `star.ask` + `star.cta` 外链放在面板最后（`target="_blank"`、`rel="noreferrer"`，不联网、不写文件、不触发 Remote）。
 
-## 兼容矩阵与 `scripts/compat.mjs`（v0.7；v0.8.1 对齐 pinned 版本）
+## 适配 DSH 0.4.0-rc.1（v0.9.3）
 
-兼容矩阵接口未变；v0.8.1 把 pinned DSH 版本从 `0.3.0-rc.4` 对齐到 `0.3.0-rc.5`（`package.json` 的 `@deepseek-ai/dsh-typert-protocol` 与 workflow 的 pinned leg 同步），`scripts/compat.mjs` 接口不变。
+- **平台元数据**：`package.json` 版本为 `0.9.3`；`engines.dsh` 为 `>=0.4.0-rc.1 <0.5.0-0`；`@deepseek-ai/cordis` 的 peer 与 dev 范围为 `~4.3.0`；平台 devDependency `@deepseek-ai/dsh-typert-protocol` 为 `0.4.0-rc.1`；锁文件与兼容矩阵 pinned leg（`0.4.0-rc.1`）同步。`@deepseek-ai/schemastery` 保持 `^3.19.0`，该范围已覆盖 DSH 0.4.0-rc.1 自带的 3.21.0；0.4 升级指南未要求变更，本插件只把它用于 `Config` schema。
+- **Remote 关联服务键**：DSH 0.4 用 `:` 而非 `.` 解析关联 Cordis 服务键。客户端与 `remote` 一并等待 `remote:jiyr0119MissionDeck`，属性访问仍是 `ctx.remote.jiyr0119MissionDeck`；0.4 运行时仍会规范化旧的点号键，但本插件不再使用它。Host 侧 `TypertRemoteService`、两个 `@Remote` 方法与 `$mount` 贡献均未变。client apply 测试的 harness 只提供冒号键，改回点号键会使接线测试失败。
+- **0.4 其余破坏面核对**：其余 0.4 指南条目均不适用——本插件不使用 `Workspace.path`、`workspace/follow`、`workspaceFiles`、`workspace.rename`、`workspace/session-stop`、`timer`/`ctx.timer`、`ctx.on(..., true)`、`agentLoop.create`、`agentCarrier`、`parentAgentOptionsForDelegation`、`jobs`/`detached`、`forge`、`sessionSearch`、`newFilePreview` 或会话滚动标记。复核子 agent 仍通过 `subagents.startActivation({ provider, label, parent, delivery: 'parent', signal, prompt })` 启动；`userQuestions.ask`、`sessionQuery.observeSession`、`sessionProjections.getProjections`、`tokenMeter.contextPressure`、`subagents.listDescendants`、`tools.register`、`commands.register`、`systemPrompt.section` 与 `workingDirectory.ensure/get` 的读取形状在 0.4.0-rc.1 中未变。任务区块仍注册在 `conversation.session.panel.section` 的 id `mission-deck`，没有使用保留 id `environment`，也没有注册到 `conversation.session.panel.environment.row`；`openMissionAside` 与浮动行依赖的 `data-session-panel-toggle`、`data-session-panel-section`、`data-section-collapsed`、`data-section-collapse`、`data-session-panel-row`、`data-row-part` 标记仍由 0.4.0-rc.1 发出。
+- **输入条宽度保留**：`--dsh-composer-card-max-width` 只由注册在 `conversation.input.dock` 的任务条读取；DSH 0.4 只在 Chat 正文的消息列内重置宽度变量，指南明确输入区及其停靠区不受影响。聊天卡（`tool.call.toolview`）不读取这两个内容宽度变量。
+- **验证**：`pnpm install`（npm 镜像）、`pnpm typecheck`、`pnpm test`（14 个文件、211 项）、`pnpm build`、`pnpm smoke`、`node scripts/compat.mjs --dsh 0.4.0-rc.1 --dry-run` 与 `git diff --check`；并对照 0.4.0-rc.1 发布包检查本插件用到的 Remote/Gateway、Session panel、sidebar-right、tool view、tools、commands、systemPrompt、subagent、userQuestions、sessionQuery、sessionProjections、tokenMeter 与 workingDirectory 契约。未在真实浏览器中重跑会话，UI 表现沿用 v0.9.2 的浏览器验证。
+
+## 兼容矩阵与 `scripts/compat.mjs`（v0.7；v0.8.1 与 v0.9.3 对齐 pinned 版本）
+
+兼容矩阵接口未变。v0.8.1 把 pinned DSH 版本从 `0.3.0-rc.4` 对齐到 `0.3.0-rc.5`；v0.9.3 再对齐到 `0.4.0-rc.1`（`package.json` 的 `@deepseek-ai/dsh-typert-protocol` 与 workflow 的 pinned leg 同步），`scripts/compat.mjs` 接口不变。
 
 - `@deepseek-ai/dsh-typert-protocol` 是矩阵移动的唯一平台 devDependency；`@deepseek-ai/cordis` 保持声明的 peer/dev 范围，不做猜测。
 - `node scripts/compat.mjs --probe next alpha`：向 npm registry 查询包的 `dist-tags` 与 `versions`（优先缩写元数据，不支持时回退完整元数据），输出 `next=true|false` / `alpha=true|false`，并在 `$GITHUB_OUTPUT` 存在时追加同样内容。tag 缺失、目标不是合法语义版本、或 tag 指向的版本尚未发布 → `false` 并用 `::notice::` 说明原因；registry 不可达、5xx/429 重试后仍失败、或返回坏 JSON → 非零退出（对应 workflow 的「unexpected error is a failure」）。
 - `node scripts/compat.mjs --dsh <version|next|alpha>`：改写 `package.json` 的平台 devDependency。dist-tag 先经 registry 解析为具体版本并确认已发布；精确版本不需要联网，按原样写入。目标是精确版本时，同步 `.github/workflows/compat.yml` 的 pinned leg（job name、`--dsh` 参数、`# pinned-dsh:` 注释）；目标是 tag 时不动 pinned leg。
-- `--dry-run` 只报告计划改动，不写 `package.json`、`compat.yml` 或 `$GITHUB_OUTPUT`；`--registry <url>` / `$npm_config_registry` 可换 registry；`--timeout <ms>` 设单次请求超时；`--help` 打印用法。workflow 的 pinned 版本为 `0.3.0-rc.5`（job `dsh pinned (0.3.0-rc.5)` 与 `--dsh 0.3.0-rc.5`），与提交里的 devDependency 一致。
+- `--dry-run` 只报告计划改动，不写 `package.json`、`compat.yml` 或 `$GITHUB_OUTPUT`；`--registry <url>` / `$npm_config_registry` 可换 registry；`--timeout <ms>` 设单次请求超时；`--help` 打印用法。workflow 的 pinned 版本为 `0.4.0-rc.1`（job `dsh pinned (0.4.0-rc.1)` 与 `--dsh 0.4.0-rc.1`），与提交里的 devDependency 一致。
 
 ## 系统提示
 

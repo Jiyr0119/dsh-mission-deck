@@ -42,4 +42,12 @@ describe('client theme tokens', () => {
     expect(toneText('amber')).toContain('--dsw-alias-label-primary')
     expect(toneText('neutral')).toContain('--dsw-alias-label-secondary')
   })
+
+  it('keeps the composer width variable on the composer dock and out of transcript cards', () => {
+    // DSH 0.4 resets the two content-width variables inside the transcript message
+    // column only; the composer and its dock are documented as unaffected.
+    expect(sources).not.toContain('--dsh-chat-content-width')
+    expect(readFileSync(resolve(clientDir, 'dock.tsx'), 'utf8')).toContain('--dsh-composer-card-max-width')
+    expect(readFileSync(resolve(clientDir, 'card.tsx'), 'utf8')).not.toContain('--dsh-composer-card-max-width')
+  })
 })

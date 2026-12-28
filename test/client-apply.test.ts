@@ -24,8 +24,10 @@ interface Registration {
 function harness(): {
   ctx: Parameters<typeof apply>[0]
   registrations: Registration[]
+  injectDeps: string[][]
 } {
   const registrations: Registration[] = []
+  const injectDeps: string[][] = []
   const slots = {
     spec: (name: string) => ({ kind: name === 'conversation.session.panel.section' ? 'list' as const : 'keyed' as const }),
     entries: () => [],
@@ -50,9 +52,10 @@ function harness(): {
     remote,
     sidebarRight: { openTab: () => {} },
     sidebarRightTabs: { entries: () => [], register: () => () => {} },
-    // The second inject waits for the namespace service; the callback reads the face
-    // from the parent `remote` object under the same key.
-    [`remote.${MISSION_NAMESPACE}`]: face,
+    // DSH 0.4 associated service keys use `:` instead of `.`. The second inject waits
+    // for the namespaced service; the callback reads the face from the parent `remote`
+    // object under the same key (property access stays dotted).
+    [`remote:${MISSION_NAMESPACE}`]: face,
   }
   const ctx = {
     get(name: string) {
@@ -63,6 +66,7 @@ function harness(): {
       return () => {}
     },
     inject(deps: string[], callback: (scope: unknown) => unknown) {
+      injectDeps.push([...deps])
       if (!deps.every((dep) => dep in services)) return
       callback({
         remote: services.remote,
@@ -72,10 +76,17 @@ function harness(): {
       })
     },
   }
-  return { ctx, registrations }
+  return { ctx, registrations, injectDeps }
 }
 
 describe('client apply wiring', () => {
+  it('waits on the associated remote: namespace key, not the legacy dotted key', () => {
+    const { ctx, injectDeps } = harness()
+    apply(ctx)
+    expect(injectDeps).toContainEqual(['remote', `remote:${MISSION_NAMESPACE}`])
+    expect(injectDeps.flat().some((dep) => dep.startsWith('remote.'))).toBe(false)
+  })
+
   it('reads the mounted namespace by MISSION_NAMESPACE, not a hardcoded name', async () => {
     const { ctx, registrations } = harness()
     apply(ctx)
@@ -117,6 +128,15 @@ describe('client apply wiring', () => {
     expect((await injected.snapshot('session-1')).ok).toBe(true)
     expect((await injected.team('session-1')).ok).toBe(true)
     expect(typeof injected.openSidebar).toBe('function')
+  })
+
+  it('keeps its own section id and never claims the reserved environment row', () => {
+    const { ctx, registrations } = harness()
+    apply(ctx)
+    const section = registrations.find((entry) => entry.options.name === 'conversation.session.panel.section')
+    expect(section?.options.id).toBe(ASIDE_SECTION_ID)
+    expect(section?.options.id).not.toBe('environment')
+    expect(registrations.some((entry) => entry.options.name === 'conversation.session.panel.environment.row')).toBe(false)
   })
 })
 

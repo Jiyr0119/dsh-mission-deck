@@ -257,10 +257,11 @@ export function apply(ctx: CtxLike): void {
         if (dispose !== null) void dispose()
       })
     })
-    // Two names on purpose: `remote` to read the parent, the namespaced service so this
-    // callback runs only after the namespace service itself exists. Read the property
-    // through MISSION_NAMESPACE too: the namespace is not the literal 'mission'.
-    ctx.inject(['remote', `remote.${MISSION_NAMESPACE}`], (scope) => {
+    // Two names on purpose: `remote` to read the parent, the namespaced associated service
+    // so this callback runs only after the namespace service itself exists. DSH 0.4
+    // names associated services with `:` (`remote:<namespace>`); property access stays
+    // dotted, so the mounted face is still read as `scope.remote[MISSION_NAMESPACE]`.
+    ctx.inject(['remote', `remote:${MISSION_NAMESPACE}`], (scope) => {
       const scoped = scope as unknown as { remote?: RemoteLike; effect(fn: () => () => void): void }
       const mounted = scoped.remote?.[MISSION_NAMESPACE]
       if (mounted === undefined) return

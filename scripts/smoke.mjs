@@ -13,6 +13,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { Context } from '@deepseek-ai/cordis'
+import { remoteMethods } from '@deepseek-ai/dsh-typert-protocol'
 import plugin, { Config } from '../lib/index.js'
 
 const dir = await mkdtemp(join(tmpdir(), 'mission-deck-smoke-'))
@@ -188,6 +189,8 @@ assert.equal(typeof resumed.snapshot.resumedFrom, 'string')
 // the panel channel: built service answers the same snapshot as the tools
 const service = ctx.get('jiyr0119MissionDeck')
 assert.equal(typeof service?.snapshot, 'function')
+assert.equal(service?.typertRemote?.namespace, 'jiyr0119MissionDeck')
+assert.deepEqual(remoteMethods(service).map((marker) => marker.method).sort(), ['snapshot', 'team'])
 const fromService = JSON.parse(await service.snapshot(sessionId, new AbortController().signal))
 assert.equal(fromService.id, resumed.snapshot.id)
 

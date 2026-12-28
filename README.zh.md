@@ -5,7 +5,7 @@
 [![CI](https://github.com/Jiyr0119/dsh-mission-deck/actions/workflows/ci.yml/badge.svg)](https://github.com/Jiyr0119/dsh-mission-deck/actions/workflows/ci.yml)
 [![npm](https://img.shields.io/npm/v/@jiyr0119/dsh-mission-deck)](https://www.npmjs.com/package/@jiyr0119/dsh-mission-deck)
 [![npm downloads](https://img.shields.io/npm/dt/@jiyr0119/dsh-mission-deck)](https://www.npmjs.com/package/@jiyr0119/dsh-mission-deck)
-![DSH](https://img.shields.io/badge/DSH-0.3.0--rc.x-4c8dff)
+![DSH](https://img.shields.io/badge/DSH-0.4.0--rc.x-4c8dff)
 [![Awesome DSH Plugin](https://awesome-dsh-plugin.com/badge.svg)](https://awesome-dsh-plugin.com)
 <!-- badges:end -->
 
@@ -61,7 +61,7 @@ dsh plugin --profile desktop add @jiyr0119/dsh-mission-deck
 - **不做编排，也不做计划审批**：不编排工作流、不合并代码、不创建 worktree、不接管会话（那是 swarm / Tower 的地盘）；计划审批归 DSH 自带的 plan mode（`/plan`），`mission_plan` 只在任务卡上记录计划。复核只是对任务卡的只读判断，不是分支评审：简报要求 reviewer 只读、只调 `mission_verdict`，但平台层没有工具白名单——子会话继承调用方的工具集。分支/tip 评审仍归 Tower。
 - **不替代 goal / todo**：goal 管「要不要继续跑」，todo 管「下一步做什么」，任务舱只管「交付与证据」。
 - **journal 是实时账本，归档是副本；账本投影暂缓（v0.8）**：`~/.dsh/mission-deck/<会话 id>-<hash>.jsonl`（`0600`；可用 `dataDir` 覆盖）是当前任务卡的来源。v0.8 没有把账本投影进会话日志：DSH 不允许插件向会话日志追加新的事件类型，`appendPluginRecord` 也只保留给 DSH 的实验包。因此 journal 仍是本插件唯一的实时账本，跨会话靠归档卡（`cards/`）续接；会话日志里保留了每次工具调用的原文，但任务卡不会从会话日志重建——删掉 journal 即丢当前任务卡历史（已关闭并写入 `cards/` 的归档副本仍在）。读到坏行会跳过并计数，不会让工具调用失败。
-- **面板走插件自己的 Typert Remote 命名空间** `jiyr0119MissionDeck`：`snapshot(sessionId)` 取任务卡、`team(sessionId)` 取只读邻居；`sessionId` 由网关按会话授权，服务不枚举会话。
+- **面板走插件自己的 Typert Remote 命名空间** `jiyr0119MissionDeck`，v0.9.3 起等待的关联 Cordis 服务键是 `remote:jiyr0119MissionDeck`（DSH 0.4 的关联服务键使用 `:`；属性访问仍是 `ctx.remote.jiyr0119MissionDeck`）：`snapshot(sessionId)` 取任务卡、`team(sessionId)` 取只读邻居；`sessionId` 由网关按会话授权，服务不枚举会话。
 - **HEAD 与覆盖口径取自当前会话的工作目录**（只有平台拿不到会话目录时才回退宿主 cwd）：工具用 `workingDirectory.ensure(agent)` 解析；`/deck` 与面板在有 live agent 时优先 `ensure`，拿不到 live agent 再回退 `workingDirectory.get(session)`；异步解析已接入，所以三者读同一个目录、共享同一个进程内锁，对 stale 与覆盖的判断一致。非 Git 仓库没有 HEAD：实测证据一律**不可验证**、不算覆盖，`delivered` 不可达——这种工作区请用 `partial` / `abandoned` 并在 summary 说明。`delivered` 需要指纹可验证的实测证据。
 - **历史覆盖在关闭时冻结，但主卡不是完全冻结**：`mission/closed` 事件保存关闭时的 covered/total，`history` 摘要与 `/deck list` 在 HEAD 变化后仍显示 close-time 覆盖，与归档卡（`cards/index.json`）一致；旧日志没有该字段时回退到按当前 HEAD 计算。已关闭任务自己的卡（`/deck status`、`/deck export`、面板、`mission_status`）仍按当前 HEAD 重新判断验收行的 stale / 不可验证（保留行为），所以 HEAD 变化后 `/deck list` 与 `/deck status` 可能显示不同的覆盖数。
 
@@ -114,10 +114,12 @@ v0.8 移除了 `gate` 配置，只剩五个配置项：计划只记录，计划�
 - v0.9：界面重做——全部改用 DSH 当前语义 token，侧栏拆为概览 / 验收 / 计划 / 证据 / 团队与上下文，任务条改为单行状态轨，聊天完整卡复用分段进度；上下文预算与子智能体列表接入真实 Host 数据。
 - v0.9.1：任务卡注册进会话悬浮面板（与 `conversation.session.panel.section` 的环境/上下文并列）；任务条宽度对齐 Service Console，打开任务卡优先定位悬浮面板。
 - v0.9.2：悬浮任务卡改用 DSH 原生尺寸与原生行标记，验收/计划/证据可折叠，排序在面板最后，并补上刷新和打开完整卡两个查看操作。
+- v0.9.3：适配 DSH 0.4.0-rc.1——engines、cordis 与平台 devDependency 对齐 0.4.0-rc.1，客户端等待 `remote:jiyr0119MissionDeck`，兼容矩阵 pinned 到 0.4.0-rc.1。
 
 当前：
 
-- **v0.9.2（当前）**：悬浮任务卡的原生尺寸、折叠分组、末位排序与查看操作，详见 [CHANGELOG.md](./CHANGELOG.md#092--2026-12-28)。
+- **v0.9.3（当前）**：适配 DSH 0.4.0-rc.1——`engines.dsh` 为 `>=0.4.0-rc.1 <0.5.0-0`，`@deepseek-ai/cordis` 为 `~4.3.0`，`@deepseek-ai/dsh-typert-protocol` 为 `0.4.0-rc.1`；客户端等待关联服务键 `remote:jiyr0119MissionDeck`，兼容矩阵 pinned 到 `0.4.0-rc.1`。0.4 破坏面核对未发现其他适用项；输入区停靠区按指南保留 `--dsh-composer-card-max-width`。七个工具、`/deck`、五项配置与 Remote `snapshot`/`team` 契约均未变，详见 [CHANGELOG.md](./CHANGELOG.md#093--2026-12-28)。
+- **v0.9.2**：悬浮任务卡的原生尺寸、折叠分组、末位排序与查看操作，详见 [CHANGELOG.md](./CHANGELOG.md#092--2026-12-28)。
 - **v0.9.1**：会话悬浮面板任务区块与任务条宽度对齐，详见 [CHANGELOG.md](./CHANGELOG.md#091--2026-12-28)。
 - **v0.9.0**：界面重做，详见 [CHANGELOG.md](./CHANGELOG.md#090--2026-12-28)。七个工具、`/deck` 命令与关闭规则不变。
 - **v0.8.3**：修复右侧栏任务面板一直显示「读取任务卡失败：the mission channel is still mounting」——客户端按 `remote.[MISSION_NAMESPACE]` 等待，却写死读取 `.mission` 属性，导致 face 永远是 `null`；现改为读取 `remote[MISSION_NAMESPACE]`（`jiyr0119MissionDeck`）。新增 client apply 接线回归测试。v0.8.2 的 Star 引导与其余行为不变。
