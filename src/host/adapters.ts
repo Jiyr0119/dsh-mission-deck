@@ -19,6 +19,7 @@ import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import type {
   ContextBudgetView,
+  SubagentView,
   SwarmMemberView,
   SwarmView,
   TeamView,
@@ -166,33 +167,163 @@ export interface ProjectionsLike {
   getProjections?(session: unknown, keys?: readonly string[]): unknown
 }
 
+/** The bit of `ctx.tokenMeter` this adapter reads. */
+export interface TokenMeterLike {
+  contextPressure?(session: unknown): { readonly pressureTokens?: unknown, readonly contextWindow?: unknown } | null | undefined
+}
+
+/** The bit of `ctx.subagents` this adapter reads. */
+export interface SubagentsLike {
+  listDescendants?(rootSessionId: string, signal?: AbortSignal): Promise<readonly unknown[]> | readonly unknown[]
+}
+
+/** The bit of `ctx.sessionQuery` used to read projections of a cold session. */
+export interface SessionQueryLike {
+  observeSession?(sessionId: string, options?: { readonly signal?: AbortSignal }): Promise<{
+    readonly projections?: { readonly values?: Record<string, unknown> }
+  }>
+}
+
 /**
- * Read the context budget from the dsh-context `contextTimeline` projection.
+ * Read a budget from already-obtained projection values.
+ * @param values - session projection values (live or cold observation).
+ * @returns used/window/pct, or null.
+ */
+export function contextBudgetFromValues(values: Record<string, unknown> | undefined): ContextBudgetView | null {
+  const budget = (used: unknown, window: unknown): ContextBudgetView | null => {
+    if (
+      typeof used !== 'number' || !Number.isFinite(used) || used < 0
+      || typeof window !== 'number' || !Number.isFinite(window) || window <= 0
+    ) return null
+    return { used, window, pct: Math.min(100, Math.max(0, Math.round((used / window) * 100))) }
+  }
+  const head = values?.contextTimeline as
+    | { contextWindow?: unknown; current?: { total?: unknown }; last?: { prompt?: unknown; total?: unknown } }
+    | undefined
+  if (head !== undefined) {
+    const currentTotal = typeof head.current?.total === 'number' ? head.current.total : 0
+    const lastPrompt = typeof head.last?.prompt === 'number' ? head.last.prompt : null
+    const lastTotal = typeof head.last?.total === 'number' ? head.last.total : 0
+    const used = lastPrompt === null ? currentTotal : lastPrompt + Math.max(0, currentTotal - lastTotal)
+    const fromTimeline = budget(used, head.contextWindow)
+    if (fromTimeline !== null) return fromTimeline
+  }
+  const pressure = values?.contextPressure as
+    | { pressureTokens?: unknown; projectedTokens?: unknown; contextWindow?: unknown }
+    | undefined
+  return budget(pressure?.projectedTokens ?? pressure?.pressureTokens, pressure?.contextWindow)
+}
+
+/** Synchronously dispose a SessionObservation returned by `sessionQuery`. */
+export function disposeObservation(observation: unknown): void {
+  if (observation === null || typeof observation !== 'object') return
+  try {
+    const symbol = (Symbol as unknown as { dispose?: symbol }).dispose
+    if (symbol === undefined) return
+    const dispose = (observation as Record<symbol, unknown>)[symbol]
+    if (typeof dispose === 'function') dispose.call(observation)
+  } catch {
+    /* the observation owner can still reclaim it */
+  }
+}
+
+/**
+ * Read the context budget for one conversation.
  *
- * A session that is not live, a missing projection, or a missing window all yield null;
- * the panel then hides the budget line instead of showing a made-up percentage.
+ * The dsh-context `contextTimeline` is preferred, then the token-meter
+ * `contextPressure` projection (which the host's own context meter uses), then the
+ * `tokenMeter` service. A session that is not live, a missing service, or a missing
+ * window all yield null — the panel then hides the budget line instead of showing a
+ * made-up percentage. Cold sessions are handled by the caller through
+ * `sessionQuery.observeSession`.
  * @param sessions - `ctx.sessions`.
  * @param projections - `ctx.sessionProjections`.
  * @param sessionId - target conversation.
+ * @param tokenMeter - `ctx.tokenMeter`, when present.
  * @returns used/window/pct, or null.
  */
-export function readContextBudget(sessions: SessionsLike | undefined, projections: ProjectionsLike | undefined, sessionId: string): ContextBudgetView | null {
-  if (sessions?.get === undefined || projections?.getProjections === undefined) return null
+export function readContextBudget(
+  sessions: SessionsLike | undefined,
+  projections: ProjectionsLike | undefined,
+  sessionId: string,
+  tokenMeter?: TokenMeterLike,
+): ContextBudgetView | null {
+  if (sessions?.get === undefined) return null
   try {
     const session = sessions.get(sessionId)
     if (session === undefined || session === null) return null
-    const result = projections.getProjections(session, ['contextTimeline']) as { values?: Record<string, unknown> } | null | undefined
-    const head = result?.values?.contextTimeline as
-      | { contextWindow?: unknown; current?: { total?: unknown }; last?: { prompt?: unknown; total?: unknown } }
-      | undefined
-    const window = head?.contextWindow
-    if (typeof window !== 'number' || !Number.isFinite(window) || window <= 0) return null
-    const currentTotal = typeof head?.current?.total === 'number' ? head.current.total : 0
-    const lastPrompt = typeof head?.last?.prompt === 'number' ? head.last.prompt : null
-    const lastTotal = typeof head?.last?.total === 'number' ? head.last.total : 0
-    const used = lastPrompt === null ? currentTotal : lastPrompt + Math.max(0, currentTotal - lastTotal)
-    const pct = Math.min(100, Math.max(0, Math.round((used / window) * 100)))
-    return { used, window, pct }
+
+    if (projections?.getProjections !== undefined) {
+      for (const keys of [['contextTimeline'], ['contextPressure']] as const) {
+        try {
+          const result = projections.getProjections(session, keys) as { values?: Record<string, unknown> } | null | undefined
+          const fromProjection = contextBudgetFromValues(result?.values)
+          if (fromProjection !== null) return fromProjection
+        } catch {
+          /* try the other projection, then the token-meter service */
+        }
+      }
+    }
+
+    if (tokenMeter?.contextPressure !== undefined) {
+      try {
+        const pressure = tokenMeter.contextPressure(session)
+        const fromMeter = contextBudgetFromValues({ contextPressure: pressure })
+        if (fromMeter !== null) return fromMeter
+      } catch {
+        /* fall through to null */
+      }
+    }
+    return null
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Read child subagent sessions from the Host's subagent catalog.
+ *
+ * Only `kind: 'child'` rows are exposed; diagnostic rows (a corrupt or unsupported
+ * branch) are skipped. The service resolves children from the authorized root session
+ * id; this adapter never enumerates other conversations. Any missing service or thrown
+ * error degrades to null.
+ * @param service - `ctx.subagents`.
+ * @param sessionId - root conversation id.
+ * @param signal - optional cancellation.
+ * @returns up to 30 child entries, or null when the catalog is unavailable.
+ */
+export async function readSubagents(
+  service: SubagentsLike | undefined,
+  sessionId: string,
+  signal?: AbortSignal,
+): Promise<readonly SubagentView[] | null> {
+  if (typeof sessionId !== 'string' || sessionId === '' || typeof service?.listDescendants !== 'function') return null
+  try {
+    const raw = await service.listDescendants(sessionId, signal)
+    if (!Array.isArray(raw)) return null
+    const items: SubagentView[] = []
+    for (const item of raw) {
+      if (items.length >= 30) break
+      if (typeof item !== 'object' || item === null) continue
+      const entry = item as Record<string, unknown>
+      if (entry.kind !== 'child' || typeof entry.id !== 'string' || entry.id === '') continue
+      const label = typeof entry.label === 'string' && entry.label.trim() !== ''
+        ? entry.label.trim()
+        : typeof entry.name === 'string' && entry.name.trim() !== ''
+          ? entry.name.trim()
+          : entry.id
+      const depth = typeof entry.depth === 'number' && Number.isFinite(entry.depth) ? Math.max(1, Math.floor(entry.depth)) : 1
+      items.push({
+        id: entry.id,
+        label,
+        mode: typeof entry.mode === 'string' ? entry.mode : 'unknown',
+        activity: entry.activity === 'running' ? 'running' : 'inactive',
+        depth,
+        parentId: typeof entry.parentId === 'string' ? entry.parentId : '',
+        path: typeof entry.path === 'string' && entry.path !== '' ? entry.path : null,
+      })
+    }
+    return items
   } catch {
     return null
   }
@@ -209,22 +340,30 @@ export async function collectTeam(
   options: {
     /** Session working directory; may resolve asynchronously (the Host wires it async). */
     readonly cwdOf?: (sessionId: string) => string | null | Promise<string | null>
-    readonly contextOf?: (sessionId: string) => ContextBudgetView | null
+    readonly contextOf?: (sessionId: string) => ContextBudgetView | null | Promise<ContextBudgetView | null>
+    /** Child subagent catalog reader; omitted when the host service is unavailable. */
+    readonly subagentsOf?: (sessionId: string, signal?: AbortSignal) => Promise<readonly SubagentView[] | null> | readonly SubagentView[] | null
+    /** Cancellation forwarded to the subagent catalog reader. */
+    readonly signal?: AbortSignal
     readonly swarmStateDir?: string
     readonly towerReader?: (cwd: string) => Promise<TowerView | null>
   } = {},
 ): Promise<TeamView> {
   const cwd = (await options.cwdOf?.(sessionId)) ?? process.cwd()
   const towerReader = options.towerReader ?? ((dir: string) => readTower(dir))
-  const [swarm, tower] = await Promise.all([
+  const [swarm, tower, subagents] = await Promise.all([
     readSwarm(sessionId, options.swarmStateDir).catch(() => null),
     towerReader(cwd).catch(() => null),
+    Promise.resolve()
+      .then(() => options.subagentsOf?.(sessionId, options.signal) ?? null)
+      .then((value) => value ?? null)
+      .catch(() => null),
   ])
   let context: ContextBudgetView | null = null
   try {
-    context = options.contextOf?.(sessionId) ?? null
+    context = await options.contextOf?.(sessionId) ?? null
   } catch {
     context = null
   }
-  return { v: 1, readAt: new Date().toISOString(), swarm, tower, context }
+  return { v: 1, readAt: new Date().toISOString(), swarm, tower, context, subagents }
 }

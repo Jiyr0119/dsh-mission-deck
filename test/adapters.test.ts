@@ -2,7 +2,8 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { readContextBudget, readSwarm, readTower, collectTeam } from '../src/host/adapters'
+import { readContextBudget, readSubagents, readSwarm, readTower, collectTeam } from '../src/host/adapters'
+import { parseTeamView } from '../src/shared'
 
 const dirs: string[] = []
 
@@ -105,6 +106,67 @@ describe('context budget', () => {
     expect(readContextBudget(undefined, projections, 's1')).toBeNull()
     expect(readContextBudget(sessions, { getProjections: () => ({ values: {} }) }, 's1')).toBeNull()
   })
+
+  it('falls back to the token-meter contextPressure projection, preferring projectedTokens', () => {
+    const withPressure = {
+      getProjections: () => ({
+        values: { contextPressure: { pressureTokens: 60000, projectedTokens: 64000, contextWindow: 200000 } },
+      }),
+    }
+    expect(readContextBudget(sessions, withPressure, 's1')).toEqual({ used: 64000, window: 200000, pct: 32 })
+
+    const pressureOnly = {
+      getProjections: () => ({
+        values: { contextPressure: { pressureTokens: 50000, contextWindow: 200000 } },
+      }),
+    }
+    expect(readContextBudget(sessions, pressureOnly, 's1')).toEqual({ used: 50000, window: 200000, pct: 25 })
+  })
+
+  it('uses the tokenMeter service when projections have no budget', () => {
+    const meter = { contextPressure: () => ({ pressureTokens: 40000, contextWindow: 160000 }) }
+    expect(readContextBudget(sessions, { getProjections: () => ({ values: {} }) }, 's1', meter))
+      .toEqual({ used: 40000, window: 160000, pct: 25 })
+    // A cold session is never handed to tokenMeter.
+    let calls = 0
+    expect(readContextBudget(sessions, { getProjections: () => ({ values: {} }) }, 'cold', {
+      contextPressure: () => { calls += 1; return { pressureTokens: 1, contextWindow: 2 } },
+    })).toBeNull()
+    expect(calls).toBe(0)
+  })
+})
+
+describe('subagent adapter', () => {
+  const signal = new AbortController().signal
+
+  it('maps child rows only, keeps labels and bounds the list', async () => {
+    const calls: Array<{ id: string, signal: AbortSignal | undefined }> = []
+    const service = {
+      listDescendants: async (id: string, passed?: AbortSignal) => {
+        calls.push({ id, signal: passed })
+        return [
+          { kind: 'child', id: 'c1', mode: 'one-shot', label: '编写接入指南', activity: 'running', depth: 1, parentId: 's1', path: 'writer' },
+          { kind: 'diagnostic', id: 'bad', reason: 'corrupt', depth: 1, parentId: 's1' },
+          { kind: 'child', id: 'c2', mode: 'continuable', name: 'reviewer', activity: 'inactive', depth: 2, parentId: 'c1' },
+        ]
+      },
+    }
+    const items = await readSubagents(service, 's1', signal)
+    expect(calls).toEqual([{ id: 's1', signal }])
+    expect(items).toEqual([
+      { id: 'c1', label: '编写接入指南', mode: 'one-shot', activity: 'running', depth: 1, parentId: 's1', path: 'writer' },
+      { id: 'c2', label: 'reviewer', mode: 'continuable', activity: 'inactive', depth: 2, parentId: 'c1', path: null },
+    ])
+
+    const many = { listDescendants: async () => Array.from({ length: 35 }, (_, i) => ({ kind: 'child', id: `c${i}`, mode: 'one-shot', activity: 'inactive', depth: 1, parentId: 's1' })) }
+    expect((await readSubagents(many, 's1'))?.length).toBe(30)
+  })
+
+  it('degrades to null without a service or on errors', async () => {
+    expect(await readSubagents(undefined, 's1')).toBeNull()
+    expect(await readSubagents({ listDescendants: async () => { throw new Error('SUBAGENT_CONTROL_QUERY_UNAVAILABLE') } }, 's1')).toBeNull()
+    expect(await readSubagents({ listDescendants: async () => [] }, '')).toBeNull()
+  })
 })
 
 describe('collectTeam', () => {
@@ -128,6 +190,40 @@ describe('collectTeam', () => {
     })
     expect(seen).toEqual(['/sync/dir'])
     expect(view.tower).toBeNull()
+  })
+
+  it('includes subagents in the team view and degrades when the reader is absent', async () => {
+    const view = await collectTeam('s1', {
+      cwdOf: () => '/nonexistent',
+      towerReader: async () => null,
+      subagentsOf: async () => [{ id: 'c1', label: 'agent', mode: 'one-shot', activity: 'running', depth: 1, parentId: 's1', path: null }],
+    })
+    expect(view.subagents?.map((item) => item.id)).toEqual(['c1'])
+    const missing = await collectTeam('s1', { cwdOf: () => '/nonexistent', towerReader: async () => null })
+    expect(missing.subagents).toBeNull()
+  })
+
+  it('awaits a cold context observation when contextOf is async', async () => {
+    const view = await collectTeam('s1', {
+      cwdOf: () => '/nonexistent',
+      towerReader: async () => null,
+      contextOf: async () => ({ used: 103500, window: 1000000, pct: 10 }),
+    })
+    expect(view.context).toEqual({ used: 103500, window: 1000000, pct: 10 })
+  })
+
+  it('parses old team JSON without subagents and rejects malformed entries', () => {
+    expect(parseTeamView(JSON.stringify({ v: 1, readAt: '', swarm: null, tower: null, context: null }))?.subagents).toBeNull()
+    const parsed = parseTeamView(JSON.stringify({
+      v: 1,
+      subagents: [
+        { id: 'c1', label: 'ok', mode: 'one-shot', activity: 'running', depth: 1, parentId: 's1' },
+        { id: 'c2', label: 'bad activity', activity: 'sleeping' },
+      ],
+    }))
+    expect(parsed?.subagents).toEqual([
+      { id: 'c1', label: 'ok', mode: 'one-shot', activity: 'running', depth: 1, parentId: 's1', path: null },
+    ])
   })
 
   it('awaits an asynchronously resolved cwd before reading tower state', async () => {

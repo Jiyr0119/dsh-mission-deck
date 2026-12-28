@@ -54,7 +54,7 @@ function renderCard(value: MissionSnapshot, compact = false): string {
 function acceptanceRow(html: string, text: string): string {
   const at = html.indexOf(`>${text}<`)
   expect(at).toBeGreaterThan(-1)
-  const start = html.lastIndexOf('<div style="display:flex;align-items:center;gap:8px;padding:3px 0', at)
+  const start = html.lastIndexOf('<div data-dsh-acceptance-row', at)
   const end = html.indexOf('</div>', at)
   return html.slice(start, end)
 }
@@ -63,9 +63,19 @@ function acceptanceRow(html: string, text: string): string {
 function evidenceRow(html: string, ref: string): string {
   const at = html.indexOf(`>${ref}<`)
   expect(at).toBeGreaterThan(-1)
-  const start = html.lastIndexOf('<div style="display:flex;align-items:center;gap:8px;padding:3px 6px', at)
+  const start = html.lastIndexOf('<div data-dsh-evidence-row', at)
   const end = html.indexOf('</div>', at)
   return html.slice(start, end)
+}
+
+/** Read one evidence metric value rendered as `<span>label</span><span>value</span>`. */
+function metricValue(html: string, key: string): string {
+  const label = html.indexOf(`<span>${key}</span>`)
+  expect(label).toBeGreaterThan(-1)
+  const next = html.indexOf('<span', label + key.length + 13)
+  const open = html.indexOf('>', next)
+  const close = html.indexOf('</span>', open)
+  return html.slice(open + 1, close)
 }
 
 describe('MissionCard', () => {
@@ -87,7 +97,7 @@ describe('MissionCard', () => {
     expect(html).toContain('node --test test/legacy.test.mjs')
     // Acceptance tail, evidence meta and the counts line all read card.unverifiable.
     expect(html).toContain('card.unverifiable')
-    expect(html).toContain('card.unverifiable 1')
+    expect(metricValue(html, 'card.unverifiable')).toBe('1')
     // The covered, self-report and stale rows keep their existing marks/labels.
     expect(html).toContain('>✓<')
     expect(html).toContain('>~<')
@@ -235,7 +245,7 @@ describe('MissionCard', () => {
 
     const html = renderCard(legacy as unknown as MissionSnapshot)
     // Missing counts default to zero instead of NaN/undefined.
-    expect(html).toContain('card.unverifiable 0')
+    expect(metricValue(html, 'card.unverifiable')).toBe('0')
     expect(html).not.toContain('NaN')
     expect(html).not.toContain('undefined')
     // The old row fallbacks still apply; no "?" unverifiable mark.
@@ -259,7 +269,7 @@ describe('MissionCard', () => {
     } as unknown as MissionSnapshot
 
     const html = renderToStaticMarkup(<MissionCardView snapshot={legacy} t={t} />)
-    expect(html).toContain('card.unverifiable 0')
+    expect(metricValue(html, 'card.unverifiable')).toBe('0')
     expect(html).not.toContain('>?<')
     expect(html).toContain('card.noEvidence')
     expect(html).not.toContain('NaN')

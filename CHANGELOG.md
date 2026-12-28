@@ -1,5 +1,38 @@
 # Changelog
 
+## 0.9.0 — 2026-12-28
+
+**界面重做：任务舱现在使用 DSH 原生主题，并把任务条、侧栏任务卡和聊天卡重排成清晰的层级；侧栏团队区能显示真实上下文预算与子智能体列表。**
+
+### Changed
+
+- **Theme tokens.** 客户端全部从已移除的 `--dsw-alias-text-*` / `--dsw-alias-bg-secondary` / `--dsw-alias-border-secondary` / `--dsw-alias-state-warning-primary` 切换到当前 DSH 语义 token（`label-primary/secondary/tertiary`、`border-l1/l2`、`card-fill`、`bg-layer-3`、`state-success/warn/error-primary`、`button-info-fill`）。浅色主题不再出现黑块卡片，明暗主题使用同一套层级；彩色文字（状态词、徽章、指标、错误、链接）再与 `label-primary` 混合（`toneText` / `LINK_TEXT`），避免 `state-*-primary` 在浅色小字号下对比不足，进度条与状态点保留原始强调色。
+- **Sidebar panel IA.** 右侧栏不再直接嵌入聊天气泡：概览卡（状态、完整目标、分段覆盖条、还差 N 条、复核/接受/续接标记）→ 验收 → 计划（编号步骤 + 依据）→ 证据（计数 + 最近 6 条）→ 团队与上下文 → Star。目标最多四行，验收项带编号，未覆盖项不再每行重复「无证据」（保留屏幕阅读器文本），只剩异常项显示琥珀色「自述 / 证据已过期 / 不可验证」徽章。标题栏只保留刷新按钮。
+- **Composer strip.** 输入框上方的任务条改成单行、无卡片底色的状态轨：状态点与状态词、目标、`验收 x/y`、微型分段条和幽灵「打开任务卡 ↗」。只在进行中显示、绝不自动打开侧栏的规则不变。
+- **Chat card.** 完整卡复用新概览与分段覆盖条；计划显示步骤；证据计数改为紧凑指标；证据备注在有内容时显示。紧凑一行摘要的字段与 `data-dsh-mission-*` 标记保持不变。
+- **Team snapshot.** 侧栏在任务卡下新增 `subagents` 列表（仅 `kind: 'child'`，最多 30 条，过滤 diagnostic；显示标签、层级缩进，运行中时显示状态词，未运行状态保留在标题与屏幕阅读器文本中）。上下文预算按 `contextTimeline` → `contextPressure` 投影（优先 `projectedTokens`）→ `tokenMeter.contextPressure` 的顺序读取，并在会话不是 live 时通过 `sessionQuery.observeSession` 读取冷投影。`/api` 不增加端点；仍只接受网关授权的 `sessionId`。
+- **Accessibility.** 面板的 `aria-live` 只播报紧凑状态（如「进行中 · 验收 2/6」），不再在每次 2.5 秒轮询时重播整张卡；验收标记 `aria-hidden` 并保留状态文本；错误用 `role="alert"`，刷新与重试按钮至少 28px。
+
+### Added
+
+- **`SubagentView` / `TeamView.subagents`**：共享类型、`parseTeamView` 白名单解析（旧 Host 响应为 `null`）与 `readSubagents` 适配器。Host 通过 `subagents.listDescendants(sessionId, signal)` 读取，2 秒超时并透传取消；服务缺失或抛错时降级为 `null`。
+- **主题与侧栏回归测试**：验证旧 token 不再出现、新 token 存在，侧栏区块顺序、紧凑 live region、上下文/子智能体渲染与空态。
+
+### Unchanged
+
+- 七个工具、`/deck` 子命令、五项配置、journal 位置与格式、证据/关闭判定、Remote 命名空间与操作契约均未变；平台依赖、`engines.dsh` 与兼容矩阵保持 DSH 0.3.0-rc.5。
+
+### Fixed
+
+- 中文界面的证据过期标签由残留英文 `stale` 改为「已过期」，与验收徽章「证据已过期」一致。
+- 切换会话时侧栏先清空上一张卡并进入读取态，不再在新会话读取完成前短暂显示旧会话的任务。
+- 子智能体列表不再每行重复「未运行」；非运行状态只在标题/屏幕阅读器中提供。
+
+### Verified
+
+- `pnpm typecheck`、`pnpm test`（13 个文件、197 项）、`pnpm build`、`pnpm smoke`。
+- 隔离的 DSH 0.3.0-rc.5 Web 环境（临时 `DSH_HOME`、本地插件）中，用真实浏览器在明暗主题下检查任务条、右侧栏任务面板、上下文卡与 4 个子智能体列表，并对照复制到隔离环境的真实会话；控制台无插件错误。
+
 ## 0.8.3 — 2026-12-26
 
 **修复右侧栏任务面板无法读取任务卡。** 客户端按命名空间常量等待 Remote 服务，但读取挂载后的 face 时写死了旧属性 `.mission`，而实际命名空间在 v0.2 已改为 `jiyr0119MissionDeck`，面板与输入框任务条永远得到 `face === null`，面板一直显示「读取任务卡失败：the mission channel is still mounting」。现改为按 `MISSION_NAMESPACE` 读取；新增 `client apply` 接线回归测试（面板 + 输入框任务条），旧代码下两项测试均失败，修复后通过。

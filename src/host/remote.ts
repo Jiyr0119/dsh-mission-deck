@@ -14,7 +14,7 @@
  */
 import type { Context } from '@deepseek-ai/cordis'
 import { Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
-import { MISSION_NAMESPACE, emptySnapshot, encodeSnapshot, type ClosePolicy, type ContextBudgetView } from '../shared'
+import { MISSION_NAMESPACE, emptySnapshot, encodeSnapshot, type ClosePolicy, type ContextBudgetView, type SubagentView } from '../shared'
 import { replayAll, snapshotOf } from './mission'
 import { headOf } from './tools'
 import { collectTeam } from './adapters'
@@ -42,8 +42,10 @@ export async function missionSnapshotText(store: MissionStore, sessionId: string
 export interface MissionDeckServiceOptions {
   /** Working directory of a session, when its live Agent is known; sync or async. */
   readonly cwdOf?: (sessionId: string) => string | null | Promise<string | null>
-  /** Context budget of a session, when dsh-context is present. */
-  readonly contextOf?: (sessionId: string) => ContextBudgetView | null
+  /** Context budget of a live or cold session; null hides the card. */
+  readonly contextOf?: (sessionId: string, signal?: AbortSignal) => ContextBudgetView | null | Promise<ContextBudgetView | null>
+  /** Child subagent sessions of a conversation, when the host catalog is available. */
+  readonly subagentsOf?: (sessionId: string, signal?: AbortSignal) => Promise<readonly SubagentView[] | null> | readonly SubagentView[] | null
   /** Swarm board directory; defaults to `<DSH_HOME>/storages/swarm-board`. */
   readonly swarmStateDir?: string
   /** Close checks in effect for the card (`acceptance` / `review`); omitted means the default policy. */
@@ -96,8 +98,10 @@ export class MissionDeckService extends TypertRemoteService {
     }
     const view = await collectTeam(sessionId, {
       cwdOf: (id) => this.cwdOf(id),
-      ...this.options.contextOf === undefined ? {} : { contextOf: this.options.contextOf },
+      ...this.options.contextOf === undefined ? {} : { contextOf: (id: string) => this.options.contextOf?.(id, signal) ?? null },
+      ...this.options.subagentsOf === undefined ? {} : { subagentsOf: this.options.subagentsOf },
       ...this.options.swarmStateDir === undefined ? {} : { swarmStateDir: this.options.swarmStateDir },
+      signal,
     })
     return JSON.stringify(view)
   }

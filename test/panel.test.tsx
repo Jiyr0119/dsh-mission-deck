@@ -3,7 +3,8 @@ import { resolve } from 'node:path'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 import { DICTS, LOCALE_IDS } from '../src/client/locales'
-import { MissionPanel, type PanelProps } from '../src/client/panel'
+import { MissionPanel, TeamSection, type PanelProps } from '../src/client/panel'
+import { emptyTeamView, type TeamView } from '../src/shared'
 
 const REPO_URL = 'https://github.com/Jiyr0119/dsh-mission-deck'
 const t = (key: string): string => key
@@ -38,10 +39,9 @@ describe('MissionPanel Star row', () => {
     // Source order mirrors the DOM order: Star row after TeamSection, the error block and
     // the closing aria-live region.
     const source = readFileSync(resolve(process.cwd(), 'src/client/panel.tsx'), 'utf8')
-    const star = source.indexOf('data-dsh-mission-star')
-    expect(star).toBeGreaterThan(source.indexOf('<TeamSection'))
+    const star = source.lastIndexOf('<StarRow')
+    expect(star).toBeGreaterThan(source.indexOf('<TeamSection team='))
     expect(star).toBeGreaterThan(source.indexOf("t('panel.staleRead')"))
-    expect(star).toBeGreaterThan(source.lastIndexOf('</div>\n\n      <div'))
   })
 
   it('renders even when no session is selected', () => {
@@ -87,5 +87,60 @@ describe('Star dictionaries', () => {
     const en = renderPanel((key) => DICTS.en[key] ?? key)
     expect(en).toContain('⭐ Drop a Star if it helped')
     expect(en).toContain('★ Give a Star')
+  })
+
+  it('uses a Chinese stale label and keeps the English one', () => {
+    expect(DICTS.zh['card.stale']).toBe('已过期')
+    expect(DICTS.en['card.stale']).toBe('stale')
+  })
+})
+
+describe('MissionPanel layout', () => {
+  it('places the mission sections in overview → acceptance → plan → evidence order, then team and star', () => {
+    const source = readFileSync(resolve(process.cwd(), 'src/client/panel.tsx'), 'utf8')
+    const order = ['data="overview"', 'data="acceptance"', 'data="plan"', 'data="evidence"', '<TeamSection team=', '<StarRow']
+    const positions = order.map((needle) => source.indexOf(needle))
+    for (const position of positions) expect(position).toBeGreaterThan(-1)
+    expect([...positions].sort((a, b) => a - b)).toEqual(positions)
+  })
+
+  it('announces only a compact status line, not the whole polling card', () => {
+    const html = renderPanel(t)
+    expect(html.match(/aria-live="polite"/gu) ?? []).toHaveLength(1)
+    const live = html.slice(html.indexOf('aria-live="polite"') - 80, html.indexOf('aria-live="polite"') + 120)
+    expect(live).toContain('role="status"')
+    expect(live).not.toContain('data-dsh-mission-overview')
+  })
+})
+
+describe('TeamSection', () => {
+  const team: TeamView = {
+    v: 1,
+    readAt: '2026-12-28T00:00:00.000Z',
+    swarm: null,
+    tower: null,
+    context: { used: 103_500, window: 1_000_000, pct: 10 },
+    subagents: [
+      { id: 'c1', label: '编写 AIS 接入调用指南草稿', mode: 'one-shot', activity: 'running', depth: 1, parentId: 's1', path: 'writer' },
+      { id: 'c2', label: '设计接口契约与幂等语义', mode: 'continuable', activity: 'inactive', depth: 2, parentId: 'c1', path: null },
+    ],
+  }
+
+  it('shows the real context budget and the subagent roster', () => {
+    const html = renderToStaticMarkup(<TeamSection team={team} t={t} />)
+    expect(html).toContain('team.title')
+    expect(html).toContain('team.context')
+    expect(html).toContain('103.5k / 1.0M')
+    expect(html).toContain('10%')
+    expect(html).toContain('team.subagents')
+    expect(html).toContain('编写 AIS 接入调用指南草稿')
+    expect(html).toContain('设计接口契约与幂等语义')
+    expect(html).toContain('team.subagentRunning')
+    expect(html).toContain('team.subagentInactive')
+    expect(html).toContain('aria-label="team.context 10%"')
+  })
+
+  it('renders nothing when every team adapter is empty', () => {
+    expect(renderToStaticMarkup(<TeamSection team={emptyTeamView()} t={t} />)).toBe('')
   })
 })

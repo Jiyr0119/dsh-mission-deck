@@ -50,9 +50,9 @@ The plugin registers one short standing instruction through `systemPrompt.sectio
 
 ## Surfaces
 
-- **Chat card**: per-criterion `✓ / ! / ~ / ? / ○` (covered / evidence expired / self-report / unverifiable / no evidence), evidence kind and fingerprint, stale and unverifiable rows highlighted; outcome, plan (recorded; legacy statuses show as history), review, acceptance and history state are shown. `mission_status` and `mission_close` render the **full card**; the high-frequency tools `mission_start`, `mission_evidence`, `mission_plan` and `mission_review` render a **compact one-line summary** (status, goal, covered/total, evidence count, plus an amber unverifiable count when there is one) — the full detail stays one `mission_status` or panel click away.
-- **Right-sidebar Missions panel** (v0.2): follows the current conversation, polls the Host journal every 2.5 s, read-only; a failed poll keeps the previous card and shows a retry line.
-- **Mission strip above the composer** (v0.6.3, `conversation.input.dock`, same place as Service Console's bar): appears by itself while the conversation has an **open** mission (status + goal + coverage + "Open card"; a mission that is ready to close still shows), and hides itself on the next 3 s poll after the mission is closed. v0.7 no longer auto-opens the Missions tab: the first mission just shows the strip, and "Open card" opens the panel when you want it.
+- **Chat card**: per-criterion `✓ / ! / ~ / ? / ○` (covered / evidence expired / self-report / unverifiable / no evidence), evidence kind and fingerprint, stale and unverifiable rows marked in amber; outcome, plan (numbered steps and basis), review, acceptance and history state are shown. `mission_status` and `mission_close` render the **full card**; the high-frequency tools `mission_start`, `mission_evidence`, `mission_plan` and `mission_review` render a **compact one-line summary** (status, goal, covered/total, evidence count, plus an amber unverifiable count when there is one) — the full detail stays one `mission_status` or panel click away.
+- **Right-sidebar Missions panel** (v0.2; rearranged in v0.9): follows the current conversation, polls the Host journal every 2.5 s, read-only; a failed poll keeps the previous card and shows a retry line. Since v0.9 it no longer embeds the chat bubble: separate surfaces show the overview (full goal, status, segmented coverage), acceptance, plan, evidence, and team/context, all using DSH's current semantic theme tokens in light and dark.
+- **Mission strip above the composer** (v0.6.3, `conversation.input.dock`, same place as Service Console's bar): appears by itself while the conversation has an **open** mission (status dot and label + goal + `Acceptance x/y` + a tiny segmented bar + "Open card ↗"; a mission that is ready to close still shows), and hides itself on the next 3 s poll after the mission is closed. v0.7 no longer auto-opens the Missions tab: the first mission just shows the strip, and "Open card" opens the panel when you want it; v0.9 makes the strip a lighter one-line status rail.
 
 ## Boundaries
 
@@ -78,15 +78,16 @@ v0.8 removed the `gate` setting, leaving five settings: plans are recorded only,
 
 `canClose` in the snapshot follows the same policy as the close checks: coverage must be complete and fresh; with `review: required` a missing, stale or objected verdict keeps it false; with `acceptance: user` it stays false on the card because the user still has to confirm at close time; a recorded plan never affects it.
 
-## Team snapshot in the panel (v0.3)
+## Team snapshot in the panel (v0.3; extended in v0.9)
 
 Below the mission card the sidebar panel shows a **read-only** aggregate:
 
-- **Context**: used / window / % from the `contextTimeline` projection (hidden without dsh-context);
+- **Context**: `contextTimeline` first, then `contextPressure` (preferring `projectedTokens`) and `tokenMeter.contextPressure`; a cold session is read through `sessionQuery.observeSession`. The card is hidden when no number is available;
+- **Subagents**: child rows from `subagents.listDescendants(sessionId)` (only `child` rows, at most 30, label + depth indent; a running row shows its state word, while the not-running state stays in the title and screen-reader text); the card is hidden on timeout or when the service is unavailable;
 - **Swarm**: the swarm-board file for this session (`<DSH_HOME>/storages/swarm-board/<session>.json`) — title, members, latest post, post count;
 - **Tower**: `<git-common-dir>/dsh-tower/state.json` (schema v5) — missions, status, done/total tasks, latest review.
 
-Nothing is imported from those plugins: only files and services are read, and any missing one returns `null`, leaving the card untouched.
+Nothing is imported from those plugins: only files and services are read, and any missing one returns `null` and hides its own card, leaving the mission card untouched.
 
 ## Cross-session archive and resume (v0.5; plan carried since v0.8)
 
@@ -100,7 +101,7 @@ The plugin does not force tool calls. A short standing instruction is the pressu
 
 ## Roadmap
 
-Version history (npm has 0.2.1, 0.4.0–0.6.4 and 0.8.0; v0.7 ships together with v0.8.0):
+Version history (npm has 0.2.1, 0.4.0–0.6.4, 0.8.0 and 0.9.0; v0.7 ships with v0.8.0):
 
 - v0.1: three tools, `/deck status`, chat card;
 - v0.2: `mission_close`, mission history, `/deck list` + `/deck export`, right-sidebar Missions panel, standing instruction;
@@ -109,17 +110,19 @@ Version history (npm has 0.2.1, 0.4.0–0.6.4 and 0.8.0; v0.7 ships together wit
 - v0.5: cross-session archive (`cards/`) + `/deck cards` / `/deck resume` + `mission_start({ resumeFrom })`;
 - v0.6: reviewer subagent (`mission_review` / `mission_verdict`) + the `review: required` check;
 - v0.7: verifiable evidence (auto-bound HEAD, `unverifiable`, `file` checks, no-tip no longer covers), close checks mirrored in `canClose`, review-session safety, `/deck` on the session working directory with the shared lock, UI noise reduction (no auto-open, strip only while open, compact chat summaries), `scripts/compat.mjs` + fixed compatibility matrix.
+- v0.9: UI redesign — current DSH semantic theme tokens everywhere, sidebar split into overview / acceptance / plan / evidence / team & context, a one-line composer status rail, and the same segmented coverage in the full chat card; real context budget and subagent lists from Host services.
 
 Current:
 
-- **v0.8.3 (current)**: fixed the right-sidebar mission panel always showing “读取任务卡失败: the mission channel is still mounting” — the client waited on `remote.[MISSION_NAMESPACE]` but read the hardcoded `.mission` property, so its face stayed `null`; it now reads `remote[MISSION_NAMESPACE]` (`jiyr0119MissionDeck`). Adds a client-apply wiring regression test. The v0.8.2 Star prompt and all other behavior are unchanged.
+- **v0.9.0 (current)**: UI redesign; see [CHANGELOG.md](./CHANGELOG.md#090--2026-12-28). Seven tools, `/deck` commands and close checks are unchanged.
+- **v0.8.3**: fixed the right-sidebar mission panel always showing “读取任务卡失败: the mission channel is still mounting” — the client waited on `remote.[MISSION_NAMESPACE]` but read the hardcoded `.mission` property, so its face stayed `null`; it now reads `remote[MISSION_NAMESPACE]` (`jiyr0119MissionDeck`). Adds a client-apply wiring regression test. The v0.8.2 Star prompt and all other behavior are unchanged.
 - **v0.8.2**: Star prompt — the right-sidebar Missions panel ends with a localized `star.ask` + `star.cta` row (zh/en) linking to the GitHub repository in a new tab, and the README starts with a centered Star call-to-action; the link is a plain anchor with no request, file write or Remote call. Behavior, seven tools, config fields and dependencies are unchanged from v0.8.1.
 - **v0.8.1**: DSH 0.3.0-rc.5 compatibility — the platform devDependency `@deepseek-ai/dsh-typert-protocol` moves from `0.3.0-rc.4` to `0.3.0-rc.5`; `engines.dsh` stays `>=0.3.0-rc.1 <0.4.0-0`, and the declared `@deepseek-ai/cordis` / `@deepseek-ai/schemastery` ranges are unchanged; the pinned version in `scripts/compat.mjs` and `.github/workflows/compat.yml` moves to `0.3.0-rc.5`; the Remote contract, sidebar/input slots, client injections and host service interfaces were checked against the rc.4 and rc.5 release packages and did not change, so behavior is identical to v0.8.
 - **v0.8**: plans yield to DSH plan mode — `mission_plan` records only (`recorded`), approval is DSH `/plan`, and the v0.4 plan gate, `gate` setting and `/deck approve` / `/deck reject` commands are removed (breaking); `/deck resume` and `mission_start({ resumeFrom })` carry the archived plan as a recorded plan while evidence starts fresh; close-time coverage is frozen in `mission/closed` for `history` and `/deck list` (old journals fall back to the current HEAD; the closed mission's own card still follows HEAD); cwd resolution is unified (`workingDirectory.ensure` for tools, `ensure` then `get(session)` for `/deck` and the panel, async resolution wired); ledger projection is deferred (the journal stays the only live ledger — see Boundaries). Seven tools, `review: required`, `acceptance: user` and compat pinned `0.3.0-rc.4` are unchanged (v0.8.0).
 
 Next:
 
-- v0.9: decide from real usage data whether to do ledger projection or deepen evidence verifiability; add no new approval gates.
+- Keep watching real usage before deciding whether to do ledger projection or deepen evidence verifiability; add no new approval gates.
 
 ## How it relates to plan mode and Tower
 

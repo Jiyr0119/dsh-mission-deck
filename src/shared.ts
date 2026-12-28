@@ -491,6 +491,24 @@ export interface TowerView {
   readonly missions: readonly TowerMissionView[]
 }
 
+/** One subagent session under the current conversation, as listed from the parent catalog. */
+export interface SubagentView {
+  /** Durable child session id (stable across activations). */
+  readonly id: string
+  /** Creation label / task title; falls back to the catalog name or id. */
+  readonly label: string
+  /** `one-shot`, `continuable`, or another provider mode. */
+  readonly mode: string
+  /** Whether the catalog listing observed a resident child session right now. */
+  readonly activity: 'running' | 'inactive'
+  /** Edge distance from the calling conversation; direct children are 1. */
+  readonly depth: number
+  /** Direct parent session id. */
+  readonly parentId: string
+  /** Slash-separated name path from the root, when recorded. */
+  readonly path: string | null
+}
+
 /** Context budget for the conversation. */
 export interface ContextBudgetView {
   /** Tokens currently counted as used. */
@@ -513,11 +531,13 @@ export interface TeamView {
   readonly tower: TowerView | null
   /** Context budget, or null when unavailable. */
   readonly context: ContextBudgetView | null
+  /** Child subagent sessions for this conversation, or null when unavailable. */
+  readonly subagents: readonly SubagentView[] | null
 }
 
 /** An empty team view: no adapter found anything. */
 export function emptyTeamView(): TeamView {
-  return { v: 1, readAt: '', swarm: null, tower: null, context: null }
+  return { v: 1, readAt: '', swarm: null, tower: null, context: null, subagents: null }
 }
 
 /**
@@ -531,12 +551,32 @@ export function parseTeamView(text: string): TeamView | null {
     if (typeof value !== 'object' || value === null || Array.isArray(value)) return null
     const record = value as Partial<TeamView>
     if (record.v !== 1) return null
+    const subagents = Array.isArray(record.subagents)
+      ? record.subagents.flatMap((item): SubagentView[] => {
+        if (typeof item !== 'object' || item === null) return []
+        const entry = item as Partial<SubagentView>
+        if (typeof entry.id !== 'string' || entry.id === '')
+          return []
+        if (entry.activity !== 'running' && entry.activity !== 'inactive')
+          return []
+        return [{
+          id: entry.id,
+          label: typeof entry.label === 'string' && entry.label.trim() !== '' ? entry.label : entry.id,
+          mode: typeof entry.mode === 'string' ? entry.mode : 'unknown',
+          activity: entry.activity,
+          depth: typeof entry.depth === 'number' && Number.isFinite(entry.depth) ? Math.max(1, Math.floor(entry.depth)) : 1,
+          parentId: typeof entry.parentId === 'string' ? entry.parentId : '',
+          path: typeof entry.path === 'string' && entry.path !== '' ? entry.path : null,
+        }]
+      })
+      : null
     return {
       v: 1,
       readAt: typeof record.readAt === 'string' ? record.readAt : '',
       swarm: record.swarm ?? null,
       tower: record.tower ?? null,
       context: record.context ?? null,
+      subagents,
     }
   } catch {
     return null

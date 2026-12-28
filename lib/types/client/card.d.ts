@@ -9,7 +9,8 @@
  * v0.7 noise reduction: the high-frequency tools (`mission_start`, `mission_evidence`,
  * `mission_plan`, `mission_review`) render a compact one-line summary (`compact`), while
  * the two deliberate checkpoints (`mission_status`, `mission_close`) keep the full card.
- * The full card also surfaces `unverifiable` coverage and evidence.
+ * v0.9 gives the full card the same segmented coverage, readable goal and section rhythm
+ * as the sidebar, while the compact row stays one line.
  *
  * @module @jiyr0119/dsh-mission-deck/client/card
  */
@@ -65,7 +66,10 @@ export interface MissionCardViewProps {
     readonly t: (key: string) => string;
 }
 /**
- * Render the card body from one snapshot.
+ * Render the full card from one snapshot (the chat checkpoint view).
+ *
+ * The sidebar panel composes the same sections as separate surfaces; this single-surface
+ * composition stays compact in the conversation.
  * @param props - snapshot and translate seat.
  * @returns the card.
  */

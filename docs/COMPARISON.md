@@ -1,4 +1,4 @@
-# Mission Deck vs. Tower (and the neighbours) — v0.8.3
+# Mission Deck vs. Tower (and the neighbours) — v0.9.0
 
 If you have `dsh-tower` installed locally, the two overlap at exactly one idea — *a task is not done until it has evidence* — and differ everywhere else. Short version: **Tower is a control tower for git missions; Mission Deck is a receipt book for any session.**
 
@@ -49,6 +49,6 @@ Adopted already:
 Still worth borrowing next:
 
 1. **Shape registry** if mission kinds appear later (`build` / `survey` / `artifact`), so the state machine is per-kind instead of `if (kind === …)`.
-2. **Ledger projection or deeper evidence verifiability** only if real usage data shows the journal-only ledger is a real limitation (v0.9); no new approval gates.
+2. **Ledger projection or deeper evidence verifiability** only if real usage data shows the journal-only ledger is a real limitation; no new approval gates.
 
 Deliberately not borrowed: worktrees, merge gating, branch review rounds, plan approval (DSH plan mode owns it), 23 tools, session takeover. Those are Tower's job; duplicating them is how a light plugin becomes a heavy one.

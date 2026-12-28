@@ -7,14 +7,17 @@
  * keeps the last good view visible and shows a retry line underneath, so a transient
  * Remote mount gap never blanks the tab.
  *
- * The mission card is v0.1/v0.2 behaviour. The "team" block below it is the v0.3
- * read-only adapter layer: swarm board, tower missions and the context budget, each
- * optional and each degrading to nothing when its plugin is absent.
+ * v0.9 gives the sidebar its own information architecture instead of embedding the chat
+ * bubble: a goal/progress overview, separate acceptance / plan / evidence cards, then the
+ * read-only team snapshot (context budget, subagents, swarm board and Tower missions).
+ * Every color comes from the host's semantic theme tokens, so light and dark themes both
+ * use native surfaces and text colors.
  *
  * @module @jiyr0119/dsh-mission-deck/client/panel
  */
 import { type JSX } from 'react';
 import type { SnapshotOutcome, TeamOutcome } from './remote';
+import type { TeamView } from '../shared';
 /** Props the slot hands to the panel. */
 export interface PanelProps {
     /** Conversation this tab is bound to (session scope supplies it). */
@@ -26,6 +29,17 @@ export interface PanelProps {
     /** Injected Host read for the read-only neighbours; never throws. */
     readonly team: (sessionId: string) => Promise<TeamOutcome>;
 }
+/**
+ * Read-only neighbours: context budget, subagents, swarm board, tower missions.
+ * Each card is independent; a missing plugin simply removes its card. The whole section
+ * disappears when the Host found no neighbour data at all.
+ * @param props - team view and translate seat.
+ * @returns the section, or null when nothing is available.
+ */
+export declare function TeamSection({ team, t }: {
+    team: TeamView;
+    t: (key: string) => string;
+}): JSX.Element | null;
 /**
  * Render the mission panel.
  * @param props - session id, translate seat and Host reads.

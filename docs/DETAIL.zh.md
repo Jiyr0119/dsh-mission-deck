@@ -1,4 +1,4 @@
-# 任务舱 · 设计说明（v0.8.3）
+# 任务舱 · 设计说明（v0.9.0）
 
 ## 为什么是「合同」而不是「面板」
 
@@ -96,13 +96,24 @@ model ── mission_start/plan/evidence/status/close/review/verdict ──► �
 - 检查 `review: required`：`mission_close(delivered)` 需要当前摘要上的新鲜 `pass`；没有判定 → `REVIEW_REQUIRED`；判定过期 → `REVIEW_STALE`；异议 → `REVIEW_OBJECTED`；无通道 / 拉不起 reviewer → `REVIEW_UNAVAILABLE`。没有当前摘要上的新鲜 `pass` 时 `canClose` 为 `false`。
 - 卡片/文本卡/导出显示复核状态（requested / passed / objected + 是否新鲜）。默认 `review: off`，`mission_review` 仍可手动发起。
 
-## 界面降噪（v0.7）
+## 界面重做（v0.9）
+
+- **主题**：客户端只使用 DSH 当前的语义 token：文本 `label-primary/secondary/tertiary`，边框 `border-l1/l2`，卡片面 `card-fill` / `bg-layer-3`，状态 `state-success/warn/error-primary`，强调 `button-info-fill` / `link`。v0.8 及更早使用的 `text-*`、`bg-secondary`、`border-secondary`、`state-warning-primary` 已被宿主移除，浅色主题会落到硬编码深色 fallback；v0.9 删除了这些名字。彩色文字与 `label-primary` 混合（`toneText` / `LINK_TEXT`）以满足浅色小字号对比度，进度段与状态点保留原始强调色。
+- **侧栏信息架构**：`MissionPanel` 不再把 `MissionCardView` 嵌进侧栏，而是依次渲染概览（状态、四行以内的完整目标、分段覆盖条、还差 N 条、复核/接受/续接标记）、验收、计划（编号步骤 + 依据）、证据（计数 + 最近 6 条）、团队与上下文、底部 Star 行。每块是独立的 `SurfaceCard`，头部只留刷新图标，右侧栏的目标与验收不再用聊天气泡的宽度和字号。
+- **验收与证据**：验收行为编号 + `✓ / ! / ~ / ? / ○` + 可换行文本；异常项（证据已过期 / 自述 / 不可验证）显示琥珀色徽章，普通未覆盖项不再逐行重复「无证据」但保留屏幕阅读器文本。覆盖条每个验收一条色段：已覆盖绿色、异常琥珀色、未覆盖灰色。证据区把实测/自述/stale/不可验证计数压成一行指标。
+- **任务条**：单行状态轨，无卡片底色：状态点、状态词、目标（省略）、`验收 x/y`、微型分段条、链接样式的「打开任务卡 ↗」。仍只在未关闭任务存在时显示，绝不自动打开侧栏，读失败保留上一份快照，关闭后下一次 3 秒轮询消失。
+- **聊天卡**：完整卡复用概览与分段条，计划显示步骤，证据计数改为指标；紧凑摘要的字段与 `data-dsh-mission-*` 属性不变。
+- **侧栏团队区**：上下文预算按 `contextTimeline` → `contextPressure` 投影（`projectedTokens ?? pressureTokens`）→ `tokenMeter.contextPressure` 读取；会话不是 live 时，经 `sessionQuery.observeSession` 读取同一批投影并在读完后释放。子智能体来自 `subagents.listDescendants(sessionId, signal)`：只映射 `kind: 'child'` 行，最多 30 条，保留 label/name/id、mode、activity、depth 与 path；2 秒超时，服务缺失或抛错时返回 `null`。每张团队卡独立缺省，全部为空时不渲染团队区。
+- **可访问性**：侧栏 `aria-live` 只放一条紧凑状态（`进行中 · 验收 2/6`），不再在每次 2.5 秒轮询时重播整张卡；验收标记 `aria-hidden` 并由状态文本（含屏幕阅读器文本）说明；错误块 `role="alert"`；刷新、重试与 Star 按钮至少 28px 高。颜色始终使用主题 token，明暗主题下不靠硬编码颜色。
+- **远程契约**：`TeamView` 增加可选字段 `subagents`（旧 Host 响应解析为 `null`），协议版本保持 `v: 1`；Remote 仍只有 `snapshot(sessionId)` 与 `team(sessionId)` 两个方法，不新增端点。
+
+## 界面降噪（v0.7；部分由 v0.9 取代）
 
 - **聊天卡**：`mission_status` 与 `mission_close` 显示完整卡（验收行、证据、计划、复核、接受、历史）；`mission_start`、`mission_evidence`、`mission_plan`、`mission_review` 只显示一行紧凑摘要：状态 chip、截断的目标、`covered/total`、证据数，以及仅当 `counts.unverifiable > 0` 才出现的琥珀色不可验证条数。验收明细、证据 ref、计划步骤、review 块、历史都不进紧凑行。`mission_verdict` 只给 reviewer 用，没有聊天卡。
-- **聊天完整卡**：验收行 `✓ / ! / ~ / ? / ○`（已覆盖 / 证据已过期 / 自述 / 不可验证 / 无证据）；证据行显示 kind、ref、tip 与状态标签（`stale` / 「不可验证」/ 「自述」）；计数行含不可验证条数；英文标签为 "Unverifiable"。stale 与不可验证行都用琥珀色高亮。右侧面板内嵌同一张完整卡。
+- **聊天完整卡**：验收行 `✓ / ! / ~ / ? / ○`（已覆盖 / 证据已过期 / 自述 / 不可验证 / 无证据）；证据行显示 kind、ref、tip 与状态标签（`stale` / 「不可验证」/ 「自述」）；计数行含不可验证条数；英文标签为 "Unverifiable"。stale 与不可验证行都用琥珀色高亮。v0.9 起侧栏改用独立卡片布局，不再内嵌这张完整卡。
 - **文本卡与 Markdown 导出**：`/deck status` 打印 `?` + `未绑定指纹（不可验证）`、证据标记 `[不可验证]` 与 `不可验证` 计数；Markdown 导出用 `❓ 不可验证` 与证据状态「不可验证」。
 - **任务条**（`conversation.input.dock`，order 11）：只在会话有进行中任务时显示——已全覆盖但未关闭的仍显示为「待确认交付」；无任务、空快照或已关闭（包括读回退到最新已关闭任务）都不显示。挂载时每 3 秒轮询一次（首次立即读；页面隐藏时跳过；读失败保留上一份快照）。关闭后在下一次轮询（约 3 秒内）消失。**绝不自己打开右侧栏标签页**：只有「打开任务卡」按钮调 `openTab`（侧栏不可用时静默忽略）。首次出现任务只显示任务条。
-- **面板**：仍是 2.5 秒轮询，隐藏时停，最新请求胜出；读取失败保留上一张卡并显示内嵌重试行；状态区 `aria-live`。v0.8.3 起客户端按 `MISSION_NAMESPACE` 读取已挂载的 Remote face，不再写死 `mission` 属性，面板与输入框任务条恢复读到真实快照。v0.8.2 起面板底部新增一行本地化的 `star.ask` + `star.cta`，指向本仓库 GitHub 主页（`target="_blank"`、`rel="noreferrer"`），沿用内联样式与 `COLORS`；它是普通外链，不联网、不写文件、不触发 Remote。
+- **面板**：仍是 2.5 秒轮询，隐藏时停，最新请求胜出；读取失败保留上一张卡并显示内嵌重试行；`aria-live` 只播报紧凑状态。v0.8.3 起客户端按 `MISSION_NAMESPACE` 读取已挂载的 Remote face，不再写死 `mission` 属性；v0.9 在此基础上重排版面，并把 `star.ask` + `star.cta` 外链放在面板最后（`target="_blank"`、`rel="noreferrer"`，不联网、不写文件、不触发 Remote）。
 
 ## 兼容矩阵与 `scripts/compat.mjs`（v0.7；v0.8.1 对齐 pinned 版本）
 
@@ -132,7 +143,7 @@ model ── mission_start/plan/evidence/status/close/review/verdict ──► �
 - `mission_review` 每次只拉起一个 reviewer；新一次调用会取代旧 reviewer（清旧映射，迟到裁决被拒绝或忽略）。没有单独的取消命令；当前摘要已有新鲜 `pass` 时会直接返回、不再重复复核。
 - 续接搬「目标 + 验收标准 + 归档计划（记为 `recorded`）」，证据、复核、历史重新开始；归档按任务 id 寻址，不按关键词搜索。
 - 归档保留最近 100 张卡的索引行，Markdown 文件不自动清理。
-- 团队快照只是展示，不参与「已交付」判定；swarm 成员的 running/waiting 来自 board 自身记录的 `state`，不是实时 activity；上下文预算依赖 dsh-context 的 `contextTimeline`，冷会话读不到时隐藏；Tower 评审只读最近一条（按 round 最大），不展示发行/合并动作。
+- 团队快照只是展示，不参与「已交付」判定；swarm 成员的 running/waiting 来自 board 自身记录的 `state`，不是实时 activity；子智能体的 `running/inactive` 只表示当前是否驻留子会话，不代表任务是否完成。上下文预算优先 `contextTimeline`，缺省时用 `contextPressure` 投影或 `tokenMeter.contextPressure`；冷会话通过 `sessionQuery.observeSession` 读取，服务缺失时隐藏上下文卡。Tower 评审只读最近一条（按 round 最大），不展示发行/合并动作。
 - 覆盖需要已知 HEAD：非 Git 工作目录（或平台拿不到会话目录、回退到的宿主 cwd 也不是 Git 仓库）里实测证据不可验证，`delivered` 不可达；请用 `partial` / `abandoned`。模型可以省略 `tip`，但 Git 仓库里会自动绑定 HEAD，仓库外则不可验证——省略不再能绕过覆盖。
 - 显式 `tip` 只在 git 能回答的地方校验：Git 仓库里非提交 → `TIP_NOT_COMMIT`；仓库外按原样保存，但不可验证。校验走 `git rev-parse --verify <tip>^{commit}`，所以分支、tag 等 commit-ish 也会被接受并归一化为完整 sha。
 - 人类接受是配置项（`acceptance: user`，默认 `auto`）；开启后非交互会话里 `delivered` 会因 `ACCEPTANCE_UNAVAILABLE` 失败，此时应改用 `partial` / `abandoned`。`review: required` 而没有 reviewer 通道时，`mission_review` 报 `REVIEW_UNAVAILABLE`。计划审批不是任务舱的配置项：要用 DSH plan mode（`/plan`）；任务舱不读取 plan-mode 状态，所以卡上的计划不等于用户批准。旧计划状态（`pending` / `approved` / `rejected`）只作历史展示，不决定任何事。
@@ -141,7 +152,7 @@ model ── mission_start/plan/evidence/status/close/review/verdict ──► �
 - 卡片一次最多展示最近 6 条证据，完整记录在 journal 与 `/deck status`。
 - `/deck` 文本输出与 `mission_status` 的 HEAD 取自会话工作目录，只有平台拿不到会话目录时才回退宿主 cwd。
 - **覆盖冻结只作用于历史与 `/deck list`，不作用于被选中的已关闭主卡**：v0.8 起 `history` 行、`/deck list` 与归档卡保留关闭时的 covered/total；但已关闭任务自己的卡（`/deck status`、`/deck export`、面板、`mission_status`）仍按当前 HEAD 重新判断 `stale` / `不可验证` 验收行，因此 HEAD 变化后两者可能不同。旧日志没有冻结字段时，历史/list 也回退到当前 HEAD。
-- **账本投影暂缓（v0.8）**：账本没有投影进会话日志——DSH 不允许插件向会话日志追加新的事件类型，`appendPluginRecord` 只保留给 DSH 的实验包。journal 仍是唯一实时账本，跨会话续接靠归档卡；journal 丢失即丢实时任务卡历史（已归档到 `cards/` 的副本仍在）。是否重做留给 v0.9，视真实使用数据决定。
+- **账本投影暂缓（v0.8）**：账本没有投影进会话日志——DSH 不允许插件向会话日志追加新的事件类型，`appendPluginRecord` 只保留给 DSH 的实验包。journal 仍是唯一实时账本，跨会话续接靠归档卡；journal 丢失即丢实时任务卡历史（已归档到 `cards/` 的副本仍在）。是否重做留给后续版本，视真实使用数据决定。
 - cwd 解析在 v0.8 已统一：工具用 `workingDirectory.ensure(agent)`；`/deck` 与面板有 live agent 时优先 `ensure`，拿不到 live agent 再回退 `get(session)`；异步解析在命令、面板与团队快照路径都会 await。当这些路径都拿不到目录（或 `ensure` 失败且会话查询落空）时，读取路径回退宿主 cwd——会话目录在运行中消失仍属于两者可能不一致的罕见边界。
 - 平台解析会话目录时的 `ensure` 可能修复缺失目录（平台副作用）；插件自身不写工作区，只写 journal / 归档 / reviewer 映射。
 

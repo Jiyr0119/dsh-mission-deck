@@ -1,12 +1,11 @@
 /**
- * The input-dock mission strip (v0.7).
+ * The input-dock mission strip.
  *
  * Registered in `conversation.input.dock` — full-width entries above the composer card,
  * the same place dsh-service-console puts its background-services bar. Shown only while
- * the current conversation has an open mission: status, goal, coverage, and a button
- * that opens the full card in the right sidebar. The strip never opens the sidebar tab
- * by itself; the user clicks the button when they want the detail (v0.7 removed the
- * auto-open that used to steal focus on the first mission).
+ * the current conversation has an open mission. v0.9 keeps it to two compact rows: a
+ * status/goal line and a segmented coverage track, so progress is visible without
+ * opening the sidebar. The strip never opens the sidebar tab by itself.
  *
  * @module @jiyr0119/dsh-mission-deck/client/dock
  */
@@ -44,7 +43,7 @@ export interface MissionDockViewProps {
     readonly onOpen?: () => void;
 }
 /**
- * Render the one-line mission strip, or nothing when there is no open mission.
+ * Render the compact mission strip, or nothing when there is no open mission.
  * @param props - snapshot, translate seat and open action.
  * @returns the strip or null.
  */

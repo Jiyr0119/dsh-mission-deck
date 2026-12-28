@@ -21,7 +21,18 @@ import { createTools, type AcceptanceAnswer, type AcceptanceQuestion, type Missi
 import { createDeckCommand } from './host/command'
 import { readField, type ConfigField } from './host/config'
 import { MissionDeckService } from './host/remote'
-import { defaultSwarmStateDir, readContextBudget } from './host/adapters'
+import {
+  contextBudgetFromValues,
+  defaultSwarmStateDir,
+  disposeObservation,
+  readContextBudget,
+  readSubagents,
+  type ProjectionsLike,
+  type SessionQueryLike,
+  type SessionsLike,
+  type SubagentsLike,
+  type TokenMeterLike,
+} from './host/adapters'
 
 /**
  * Standing instruction that makes the ledger self-enforcing.
@@ -187,10 +198,43 @@ export default {
     const agents = ctx.get('agents') as unknown as {
       get?(id: string): unknown
     } | undefined
-    const projections = ctx.get('sessionProjections') as unknown as {
-      getProjections?(session: unknown, keys?: readonly string[]): unknown
-    } | undefined
-    const contextOf = (sessionId: string) => readContextBudget(sessions, projections, sessionId)
+    // Resolve these lazily on every read: sessionProjections/tokenMeter/subagents may
+    // mount after this plugin, and the panel polls long after apply() has returned.
+    const contextOf = async (sessionId: string, signal?: AbortSignal) => {
+      const sessions = ctx.get('sessions') as SessionsLike | undefined
+      const projections = ctx.get('sessionProjections') as ProjectionsLike | undefined
+      const tokenMeter = ctx.get('tokenMeter') as TokenMeterLike | undefined
+      const live = readContextBudget(sessions, projections, sessionId, tokenMeter)
+      if (live !== null) return live
+      // A cold session has no live projection table; read the same projections
+      // through the query service's observation lease, then dispose it.
+      const query = ctx.get('sessionQuery') as SessionQueryLike | undefined
+      if (query?.observeSession === undefined) return null
+      let observation: Awaited<ReturnType<NonNullable<SessionQueryLike['observeSession']>>> | null = null
+      try {
+        observation = await query.observeSession(sessionId, signal === undefined ? {} : { signal })
+        return contextBudgetFromValues(observation.projections?.values)
+      } catch {
+        return null
+      } finally {
+        if (observation !== null) disposeObservation(observation)
+      }
+    }
+    const subagentsOf = async (sessionId: string, signal?: AbortSignal) => {
+      // The catalog can be cold (persisted session), so bound one panel poll with a
+      // short timeout while still forwarding the caller's cancellation.
+      const controller = new AbortController()
+      const abort = (): void => controller.abort()
+      if (signal?.aborted === true) controller.abort()
+      else signal?.addEventListener('abort', abort, { once: true })
+      const timer = setTimeout(abort, 2000)
+      try {
+        return await readSubagents(ctx.get('subagents') as SubagentsLike | undefined, sessionId, controller.signal)
+      } finally {
+        clearTimeout(timer)
+        signal?.removeEventListener('abort', abort)
+      }
+    }
     const isDir = (value: unknown): value is string => typeof value === 'string' && value.trim() !== ''
     /** Validate/repair a live Agent's directory; null when `ensure` is unavailable or fails. */
     const ensureAgent = async (agent: unknown): Promise<string | null> => {
@@ -242,7 +286,13 @@ export default {
     // sessionId parameter. A duplicate mount (second copy of this bundle) throws on
     // the namespace; the tools and command below still register.
     try {
-      new MissionDeckService(ctx, store, { cwdOf: cwdOfSession, contextOf, swarmStateDir: defaultSwarmStateDir(), policy: closePolicy })
+      new MissionDeckService(ctx, store, {
+        cwdOf: cwdOfSession,
+        contextOf,
+        subagentsOf,
+        swarmStateDir: defaultSwarmStateDir(),
+        policy: closePolicy,
+      })
     } catch (error) {
       console.error('[mission-deck] Remote service unavailable; the sidebar panel will show a retry line:', error)
     }

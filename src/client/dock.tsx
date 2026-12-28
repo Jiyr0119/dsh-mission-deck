@@ -1,21 +1,36 @@
 /**
- * The input-dock mission strip (v0.7).
+ * The input-dock mission strip.
  *
  * Registered in `conversation.input.dock` — full-width entries above the composer card,
  * the same place dsh-service-console puts its background-services bar. Shown only while
- * the current conversation has an open mission: status, goal, coverage, and a button
- * that opens the full card in the right sidebar. The strip never opens the sidebar tab
- * by itself; the user clicks the button when they want the detail (v0.7 removed the
- * auto-open that used to steal focus on the first mission).
+ * the current conversation has an open mission. v0.9 keeps it to two compact rows: a
+ * status/goal line and a segmented coverage track, so progress is visible without
+ * opening the sidebar. The strip never opens the sidebar tab by itself.
  *
  * @module @jiyr0119/dsh-mission-deck/client/dock
  */
 import { useEffect, useRef, useState, type JSX } from 'react'
 import type { MissionSnapshot } from '../shared'
 import type { SnapshotOutcome } from './remote'
+import { acceptanceTone, coverageOf, statusOf } from './sections'
+import { COLORS, LINK_TEXT, MONO, toneColor, toneText } from './theme'
+import { ProgressSegments } from './ui'
 
 /** How often the strip re-reads the card while the conversation is open. */
 const POLL_MS = 3000
+
+/** Visually hidden but available to assistive technology. */
+const SR_ONLY = {
+  position: 'absolute',
+  width: 1,
+  height: 1,
+  padding: 0,
+  margin: -1,
+  overflow: 'hidden',
+  clip: 'rect(0, 0, 0, 0)',
+  whiteSpace: 'nowrap',
+  border: 0,
+} as const
 
 /** Props the composer dock hands to the strip. */
 export interface DockProps {
@@ -28,17 +43,6 @@ export interface DockProps {
   /** Opens the full card in the right sidebar. */
   readonly openDeck?: () => void
 }
-
-const COLORS = {
-  muted: 'var(--dsw-alias-text-secondary, #98a1b2)',
-  faint: 'var(--dsw-alias-text-tertiary, #6b7383)',
-  line: 'var(--dsw-alias-border-secondary, rgba(255,255,255,.1))',
-  panel: 'var(--dsw-alias-bg-layer-2, rgba(127,127,127,.08))',
-  green: 'var(--dsw-alias-state-success-primary, #3ecf8e)',
-  amber: 'var(--dsw-alias-state-warning-primary, #e6b450)',
-  red: 'var(--dsw-alias-state-error-primary, #f16d6d)',
-  accent: 'var(--dsw-alias-brand-primary, #5b9dff)',
-} as const
 
 /**
  * Whether the strip should be shown for a snapshot.
@@ -64,20 +68,18 @@ export interface MissionDockViewProps {
 }
 
 /**
- * Render the one-line mission strip, or nothing when there is no open mission.
+ * Render the compact mission strip, or nothing when there is no open mission.
  * @param props - snapshot, translate seat and open action.
  * @returns the strip or null.
  */
 export function MissionDockView({ snapshot, t, onOpen }: MissionDockViewProps): JSX.Element | null {
   if (snapshot === null || !dockVisible(snapshot)) return null
 
-  const covered = snapshot.acceptance.filter((item) => item.covered).length
-  const statusKey = snapshot.closed
-    ? snapshot.outcome === 'delivered' ? 'status.delivered' : snapshot.outcome === 'partial' ? 'status.partial' : 'status.abandoned'
-    : snapshot.status === 'delivered' ? 'status.ready' : 'status.active'
-  const statusColor = snapshot.closed
-    ? snapshot.outcome === 'delivered' ? COLORS.green : snapshot.outcome === 'partial' ? COLORS.amber : COLORS.red
-    : snapshot.status === 'delivered' ? COLORS.green : COLORS.accent
+  const { covered, total, percent } = coverageOf(snapshot)
+  const status = statusOf(snapshot)
+  const statusColor = toneColor(status.tone)
+  const statusText = toneText(status.tone)
+  const tones = snapshot.acceptance.map(acceptanceTone)
 
   return (
     <div
@@ -86,29 +88,50 @@ export function MissionDockView({ snapshot, t, onOpen }: MissionDockViewProps): 
         display: 'flex',
         alignItems: 'center',
         gap: 8,
-        padding: '6px 10px',
-        margin: '0 0 6px',
-        borderRadius: 10,
-        border: `1px solid ${COLORS.line}`,
-        background: COLORS.panel,
+        padding: '2px 2px 6px',
+        margin: 0,
         fontSize: 12,
         minWidth: 0,
       }}
     >
-      <span style={{ fontSize: 10.5, letterSpacing: '.06em', color: COLORS.faint, flex: 'none' }}>{t('dock.label')}</span>
-      <span style={{ fontSize: 10.5, color: statusColor, border: `1px solid ${statusColor}`, borderRadius: 999, padding: '1px 7px', flex: 'none' }}>
-        {t(statusKey)}
+      <span style={SR_ONLY}>{t('dock.label')}</span>
+      <span aria-hidden="true" style={{ flex: 'none', width: 7, height: 7, borderRadius: 999, background: statusColor }} />
+      <span style={{ flex: 'none', fontSize: 11.5, fontWeight: 600, color: statusText, whiteSpace: 'nowrap' }}>
+        {t(status.key)}
       </span>
-      <span title={snapshot.goal} style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: COLORS.muted }}>
+      <span
+        title={snapshot.goal}
+        style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: COLORS.muted, fontSize: 12.5 }}
+      >
         {snapshot.goal}
       </span>
-      <span style={{ fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace', fontSize: 10.5, color: COLORS.faint, flex: 'none' }}>
-        {covered}/{snapshot.acceptance.length}
+      <span
+        title={`${t('card.acceptance')} ${covered}/${total} · ${percent}%`}
+        style={{ flex: 'none', fontFamily: MONO, fontSize: 10.5, color: COLORS.muted, whiteSpace: 'nowrap' }}
+      >
+        {t('card.acceptance')} {covered}/{total}
+      </span>
+      <span style={{ flex: 'none', width: 44, display: 'flex' }}>
+        <div style={{ flex: 1 }}>
+          <ProgressSegments tones={tones.length > 0 ? tones : ['neutral']} height={4} label={`${t('card.acceptance')} ${covered}/${total}`} />
+        </div>
       </span>
       <button
         type="button"
         onClick={() => { try { onOpen?.() } catch { /* the sidebar may not be mounted in this shell */ } }}
-        style={{ flex: 'none', fontSize: 11, color: COLORS.muted, background: 'transparent', border: `1px solid ${COLORS.line}`, borderRadius: 7, padding: '4px 9px', minHeight: 24, cursor: 'pointer' }}
+        style={{
+          flex: 'none',
+          minHeight: 28,
+          fontSize: 11.5,
+          fontWeight: 500,
+          color: LINK_TEXT,
+          background: 'transparent',
+          border: 'none',
+          borderRadius: 6,
+          padding: '3px 6px',
+          cursor: 'pointer',
+          whiteSpace: 'nowrap',
+        }}
       >
         {t('dock.open')}
       </button>
