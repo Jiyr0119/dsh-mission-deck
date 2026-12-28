@@ -47,7 +47,7 @@ export function acceptanceTone(item: MissionSnapshot['acceptance'][number]): Ton
 }
 
 /** Mark and trailing label for one acceptance row, in priority order. */
-function acceptanceState(item: MissionSnapshot['acceptance'][number], t: (key: string) => string): {
+export function acceptanceState(item: MissionSnapshot['acceptance'][number], t: (key: string) => string): {
   mark: string
   tone: Tone
   tail: string

@@ -20,7 +20,7 @@
  * @module @jiyr0119/dsh-mission-deck/client
  */
 import { Component, type JSX, type ReactNode } from 'react'
-import { CARD_TOOL_NAMES, MISSION_NAMESPACE, PACKAGE_NAME, TAB_KIND } from '../shared'
+import { CARD_TOOL_NAMES, MISSION_NAMESPACE, PACKAGE_NAME, TAB_KIND, emptyTeamView } from '../shared'
 import { MissionCard, type ToolviewProps } from './card'
 import { DICTS, LOCALE_IDS } from './locales'
 import { MissionPanel, type PanelProps } from './panel'
@@ -137,15 +137,24 @@ export function openMissionAside(
     const section = doc.querySelector<HTMLElement>(`[data-session-panel-section="${ASIDE_SECTION_ID}"]`)
     if (section === null) {
       tries += 1
-      if (tries <= 6) setTimeout(reveal, 60)
+      // The section body mounts after its first snapshot read, which can trail the
+      // panel's own entrance; keep looking briefly instead of giving up at ~400 ms.
+      if (tries <= 40) setTimeout(reveal, 100)
       return
     }
-    if (section.hasAttribute('data-section-collapsed')) {
-      section.querySelector<HTMLElement>('[data-section-collapse]')?.click()
+    const align = (): void => {
+      if (section.hasAttribute('data-section-collapsed')) {
+        section.querySelector<HTMLElement>('[data-section-collapse]')?.click()
+      }
+      // The Mission section is taller than the panel; align its top so the overview is
+      // what "Open card" shows, not the bottom of the evidence list.
+      section.scrollIntoView({ block: 'start', behavior: 'smooth' })
     }
-    // The Mission section is taller than the panel; align its top so the overview is
-    // what "Open card" shows, not the bottom of the evidence list.
-    section.scrollIntoView({ block: 'start', behavior: 'smooth' })
+    align()
+    // The panel entrance and its first layout can settle after the section enters the
+    // DOM; repeat once the layout is stable so the first click always lands on it.
+    setTimeout(align, 300)
+    setTimeout(align, 800)
   }
   if (alreadyOpen) reveal()
   else setTimeout(reveal, 60)
@@ -344,18 +353,26 @@ export function apply(ctx: CtxLike): void {
     console.warn(`[${NS}] right sidebar unavailable; the panel tab is not mounted:`, error)
   }
 
-  // ---------- floating Session panel section: beside Environment / Context ----------
+  // ---------- floating Session panel section: after the Environment / Context / activity sections ----------
   try {
     registerSlot(ctx, slots, {
       name: 'conversation.session.panel.section',
       id: ASIDE_SECTION_ID,
-      order: 5,
+      order: 1000,
       label: () => translate('panel.title'),
       locale: NS,
       priority: SIDEBAR_PRIORITY,
       inject: () => ({
         snapshot: (sessionId: string) => callSnapshot(face, sessionId),
-        team: (sessionId: string) => callTeam(face, sessionId),
+        // The aside shows only mission data; no git/team probe is needed for this surface.
+        team: async () => ({ ok: true as const, team: emptyTeamView() }),
+        openSidebar: () => {
+          try {
+            nav?.openTab?.(TAB_KIND)
+          } catch {
+            /* the sidebar may be unavailable in this shell */
+          }
+        },
       }),
     }, ((props: PanelProps) => (
       <SafeBoundary fallback={null}>

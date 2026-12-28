@@ -1,4 +1,4 @@
-# Mission Deck — design notes (v0.9.1)
+# Mission Deck — design notes (v0.9.2)
 
 ## Why a contract, not another panel
 
@@ -114,6 +114,14 @@ Uncovered reasons are shown separately: `~ self-report` (note only), `! evidence
 - **Opening the card.** Session-panel visibility is private to `dsh-client-ui-session-panel`; there is no public toggle service. `openMissionAside()` uses the platform's published `data-session-panel-toggle`, `data-session-panel-section` and `data-section-collapse` DOM marks to open the panel, expand a collapsed Mission section and align the section top to the panel top with `scrollIntoView({ block: 'start' })`. If the section or a usable toggle is absent, `openDeck` falls back to the right-sidebar tab. The path depends on those platform DOM marks.
 - **Composer width.** The strip uses Service Console's formula: `width = calc(100% - 2*--dsh-composer-side-clearance - 4*--dsh-composer-dock-inset)`, `max-width = calc(--dsh-composer-card-max-width - 4*--dsh-composer-dock-inset)`, centered with `box-sizing: border-box`. Measured in the isolated shell: dock 680px, composer card 712px, Service Console's rule also 680px.
 - **Verification.** In an isolated DSH 0.3.0-rc.5 Web shell (temporary `DSH_HOME`; local plugin plus Service Console and dsh-context; a copied real AIS session), clicking the composer strip opened the floating Session panel with Environment, Mission card, Context and Subagents in order. With the panel already open and scrolled away, clicking the strip again brought the Mission section's top to the panel's top (same y coordinate). Console: 0 errors.
+
+## Native floating Mission card (v0.9.2)
+
+- **Dedicated compact view.** `MissionAsideView` (`src/client/aside.tsx`) is now the only renderer for the floating panel. It takes the snapshot, translations and two view actions only; no `SurfaceCard`, no large overview number. `MissionPanel` keeps polling and returns this view directly for `variant: 'aside'`.
+- **Native size and row marks.** The status row and the three fold rows use `data-session-panel-row` / `data-row-part='body'|'icon'|'content'|'trailing'`, so the Session panel's own CSS supplies the 28px rows, 13px type, hover and focus-visible states. Goal, acceptance and evidence text use 12px/17–18px; metadata uses 10.5–11px. Fold-row titles use 12px medium secondary ink, matching the official fold control.
+- **Folding and actions.** Acceptance, Plan and Evidence are collapsed by default (`aria-expanded=false`); each button toggles its detail and sets `aria-controls`. Expanded Acceptance lists criteria and exceptional badges, Plan lists steps and basis, Evidence lists counts and the latest six records. The footer offers Refresh (immediate re-read) and Open in sidebar (`nav.openTab`). The card stays read-only: criteria/evidence writes remain with the model tools; the UI has no mutate/delete entry.
+- **Last position and reveal.** `order: 1000` puts the section after Environment (0), dsh-context Context (10) and activity sections (default 200). `openMissionAside` keeps looking for the section for about four seconds and re-aligns at 300ms/800ms after finding it, covering the panel entrance layout and the section's first async load. Because the Mission section is last, `scrollIntoView` can only reach the panel's maximum scroll offset, so the section top may sit below the panel top while still being fully brought into view.
+- **Verification.** In an isolated DSH 0.3.0-rc.5 Web shell (local plugin + Service Console + dsh-context; a copied real AIS session with an injected open mission) the panel order was Environment → Context → Subagents → Mission card; all three fold rows expanded on click; Open in sidebar opened the full card; light and dark themes held; the plugin logged no console errors (the copied-session fixture's `/api/changes.summary` 404 aside).
 
 ## UI noise reduction (v0.7; partly superseded by v0.9)
 

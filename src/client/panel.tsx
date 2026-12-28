@@ -16,6 +16,7 @@
  * @module @jiyr0119/dsh-mission-deck/client/panel
  */
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type JSX, type ReactNode } from 'react'
+import { MissionAsideView } from './aside'
 import { AcceptanceBlock, EvidenceBlock, HistoryBlock, OverviewBlock, PlanBlock, coverageOf, statusOf } from './sections'
 import type { SnapshotOutcome, TeamOutcome } from './remote'
 import type { MissionSnapshot, TeamView } from '../shared'
@@ -53,6 +54,8 @@ export interface PanelProps {
   readonly team: (sessionId: string) => Promise<TeamOutcome>
   /** `sidebar` fills the right-sidebar tab; `aside` renders compactly inside the floating Session panel section. */
   readonly variant?: 'sidebar' | 'aside'
+  /** Open the full card in the right-sidebar tab (used by the aside footer). */
+  readonly openSidebar?: () => void
 }
 
 interface ViewState {
@@ -339,23 +342,41 @@ export function MissionPanel(props: PanelProps): JSX.Element | null {
             ? `${t(status.key)} · ${t('card.acceptance')} ${coverage.covered}/${coverage.total}`
             : ''
   const statusColor = status === null ? COLORS.idle : toneColor(status.tone)
-  // The floating Session panel is a narrow (280–360px) section inside a panel that
-  // already supplies its own title bar, scroll container, context and subagent blocks.
-  // It renders nothing while loading or when there is no mission, so the section title
-  // does not claim space for an empty card.
-  if (aside && (snapshot === undefined ? state.phase !== 'error' : snapshot.empty === true)) return null
+  // The floating Session panel is a narrow (280–360px) native section: it has its own
+  // compact view, and renders nothing while loading or when there is no mission so
+  // the section title does not claim space for an empty card.
+  if (aside) {
+    if (mission !== undefined) {
+      return (
+        <MissionAsideView
+          snapshot={mission}
+          t={t}
+          onRefresh={refresh}
+          {...props.openSidebar === undefined ? {} : { onOpenSidebar: props.openSidebar }}
+          {...state.error === undefined ? {} : { staleError: state.error }}
+        />
+      )
+    }
+    if (state.phase === 'error' && snapshot === undefined) {
+      return (
+        <div data-dsh-mission-panel="aside" data-dsh-mission-aside="" style={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>
+          <p role="alert" style={{ margin: '2px 6px', fontSize: 12, lineHeight: '17px', color: toneText('red') }}>
+            {t('panel.error')}: {state.error ?? ''}
+          </p>
+        </div>
+      )
+    }
+    return null
+  }
 
   return (
     <div
       data-dsh-mission-panel
-      data-dsh-mission-variant={aside ? 'aside' : 'sidebar'}
+      data-dsh-mission-variant="sidebar"
       aria-busy={state.phase === 'loading'}
-      style={aside
-        ? { padding: '2px 0 4px', display: 'flex', flexDirection: 'column', gap: 8, minWidth: 0 }
-        : { padding: '0 14px 14px', display: 'flex', flexDirection: 'column', gap: 12, height: '100%', overflow: 'auto', boxSizing: 'border-box' }}
+      style={{ padding: '0 14px 14px', display: 'flex', flexDirection: 'column', gap: 12, height: '100%', overflow: 'auto', boxSizing: 'border-box' }}
     >
-      {!aside && (
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8, paddingTop: 12 }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8, paddingTop: 12 }}>
           <span style={{ fontSize: 14, fontWeight: 600, color: COLORS.text }}>{t('panel.title')}</span>
           <span style={{ flex: 1 }} />
           <button
@@ -383,8 +404,7 @@ export function MissionPanel(props: PanelProps): JSX.Element | null {
               <path d="M13.5 2.8v2.9h-2.9" />
             </svg>
           </button>
-        </div>
-      )}
+      </div>
 
       <span role="status" aria-live="polite" style={SR_ONLY}>{announcement}</span>
 
@@ -417,31 +437,31 @@ export function MissionPanel(props: PanelProps): JSX.Element | null {
 
       {mission !== undefined && (
         <>
-          <SurfaceCard data="overview" style={{ padding: aside ? '11px 11px 11px 13px' : '13px 14px 13px 16px', boxShadow: `inset 3px 0 0 ${statusColor}` }}>
+          <SurfaceCard data="overview" style={{ padding: '13px 14px 13px 16px', boxShadow: `inset 3px 0 0 ${statusColor}` }}>
             <OverviewBlock snapshot={mission} t={t} variant="panel" />
           </SurfaceCard>
-          <SurfaceCard data="acceptance" style={aside ? { padding: '10px 11px' } : undefined}>
+          <SurfaceCard data="acceptance">
             <AcceptanceBlock snapshot={mission} t={t} />
           </SurfaceCard>
           {mission.plan !== null && (
-            <SurfaceCard data="plan" style={aside ? { padding: '10px 11px' } : undefined}>
+            <SurfaceCard data="plan">
               <PlanBlock plan={mission.plan} t={t} />
             </SurfaceCard>
           )}
           {mission.evidence.length > 0 && (
-            <SurfaceCard data="evidence" style={aside ? { padding: '10px 11px' } : undefined}>
+            <SurfaceCard data="evidence">
               <EvidenceBlock snapshot={mission} t={t} />
             </SurfaceCard>
           )}
           {mission.history.length > 0 && (
-            <SurfaceCard data="history" style={aside ? { padding: '10px 11px' } : undefined}>
+            <SurfaceCard data="history">
               <HistoryBlock snapshot={mission} t={t} />
             </SurfaceCard>
           )}
         </>
       )}
 
-      {!aside && session && state.team !== undefined && <TeamSection team={state.team} t={t} />}
+      {session && state.team !== undefined && <TeamSection team={state.team} t={t} />}
 
       {state.error !== undefined && snapshot !== undefined && (
         <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 8, fontSize: 11, color: toneText('amber') }}>
@@ -456,11 +476,11 @@ export function MissionPanel(props: PanelProps): JSX.Element | null {
         </div>
       )}
 
-      {!aside && mission !== undefined && (
+      {mission !== undefined && (
         <p style={{ fontSize: 11, color: COLORS.faint, margin: 0, lineHeight: 1.6 }}>{t('panel.hint')}</p>
       )}
 
-      {!aside && <StarRow t={t} />}
+      <StarRow t={t} />
     </div>
   )
 }

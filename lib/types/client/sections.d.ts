@@ -17,6 +17,13 @@ export declare function statusOf(snapshot: MissionSnapshot): {
 };
 /** Tone for one acceptance segment: covered, needs attention, or nothing yet. */
 export declare function acceptanceTone(item: MissionSnapshot['acceptance'][number]): Tone;
+/** Mark and trailing label for one acceptance row, in priority order. */
+export declare function acceptanceState(item: MissionSnapshot['acceptance'][number], t: (key: string) => string): {
+    mark: string;
+    tone: Tone;
+    tail: string;
+    attention: boolean;
+};
 /** Derive the percentage covered from the snapshot itself. */
 export declare function coverageOf(snapshot: MissionSnapshot): {
     covered: number;

@@ -99,16 +99,24 @@ describe('client apply wiring', () => {
     expect((await injected.snapshot('session-1')).ok).toBe(true)
   })
 
-  it('registers a Mission section in the floating Session panel', () => {
+  it('registers a Mission section in the floating Session panel', async () => {
     const { ctx, registrations } = harness()
     apply(ctx)
     const section = registrations.find((entry) => entry.options.name === 'conversation.session.panel.section')
     expect(section?.options.id).toBe(ASIDE_SECTION_ID)
     expect(section?.options.id).toBe('mission-deck')
-    expect(section?.options.order).toBe(5)
+    expect(section?.options.order).toBe(1000)
     expect(section?.options.locale).toBe('dsh-mission-deck')
     expect(typeof section?.options.label).toBe('function')
     expect((section?.options.label as () => string)()).toBe('任务卡')
+    const injected = section?.options.inject?.() as {
+      snapshot: (sessionId: string) => Promise<{ ok: boolean }>
+      team: (sessionId: string) => Promise<{ ok: boolean, team: unknown }>
+      openSidebar: () => void
+    }
+    expect((await injected.snapshot('session-1')).ok).toBe(true)
+    expect((await injected.team('session-1')).ok).toBe(true)
+    expect(typeof injected.openSidebar).toBe('function')
   })
 })
 

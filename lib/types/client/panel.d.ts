@@ -30,6 +30,8 @@ export interface PanelProps {
     readonly team: (sessionId: string) => Promise<TeamOutcome>;
     /** `sidebar` fills the right-sidebar tab; `aside` renders compactly inside the floating Session panel section. */
     readonly variant?: 'sidebar' | 'aside';
+    /** Open the full card in the right-sidebar tab (used by the aside footer). */
+    readonly openSidebar?: () => void;
 }
 /**
  * Read-only neighbours: context budget, subagents, swarm board, tower missions.

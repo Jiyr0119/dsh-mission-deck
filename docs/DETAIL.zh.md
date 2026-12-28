@@ -1,4 +1,4 @@
-# 任务舱 · 设计说明（v0.9.1）
+# 任务舱 · 设计说明（v0.9.2）
 
 ## 为什么是「合同」而不是「面板」
 
@@ -114,6 +114,14 @@ model ── mission_start/plan/evidence/status/close/review/verdict ──► �
 - **打开任务卡**：会话面板的可见性状态私有于 `dsh-client-ui-session-panel`，没有公开的 toggle 服务。`openMissionAside()` 通过该插件发布的 `data-session-panel-toggle`、`data-session-panel-section` 与 `data-section-collapse` DOM 标记打开面板、展开折叠的区块，并用 `scrollIntoView({ block: 'start' })` 把任务区块顶部对齐到面板顶部；若区块未注册、开关不存在或已禁用，`openDeck` 回退到右侧栏标签页。该路径依赖平台 DOM 标记，平台若改名需要同步更新。
 - **输入条宽度**：沿用 Service Console 的公式：`width = calc(100% - 2*--dsh-composer-side-clearance - 4*--dsh-composer-dock-inset)`，`max-width = calc(--dsh-composer-card-max-width - 4*--dsh-composer-dock-inset)`，`margin: 0 auto`、`box-sizing: border-box`。实测 dock 为 680px（composer 卡片 712px，Service Console 规则同为 680px），任务条仍是单行状态轨。
 - **验证**：隔离 DSH 0.3.0-rc.5 Web 环境（临时 `DSH_HOME`；本地插件 + Service Console + dsh-context；复制真实 AIS 会话）中，点击输入条按钮后右侧浮出会话面板，依次可见「环境」「任务卡」「上下文」「子智能体」；面板已打开且滚到别处时，再次点击会把任务区块滚回顶部（区块顶与面板顶同一 y 坐标）。控制台 0 errors。
+
+## 悬浮任务卡原生化（v0.9.2）
+
+- **独立紧凑视图**：`MissionAsideView`（`src/client/aside.tsx`）成为悬浮面板的唯一渲染器。它只接收快照、翻译与两个查看动作，不再套 `SurfaceCard` 或大的概览数字；面板的轮询仍由 `MissionPanel` 负责，`variant: 'aside'` 时直接返回该视图。
+- **原生尺寸与行标记**：状态行、三条折叠组使用 `data-session-panel-row` / `data-row-part='body'|'icon'|'content'|'trailing'`，复用 Session panel 自己的 28px 行、13px 字号、hover 与 focus-visible；目标、验收正文与证据使用 12px/17–18px，元信息 10.5–11px。折叠组标题是 12px medium 的次要墨色，与官方 fold 控制一致。
+- **折叠与操作**：验收、计划、证据默认折叠（`aria-expanded=false`），点击按钮切换并设置 `aria-controls`；展开验收显示每条标准与异常徽章，展开计划显示步骤与依据，展开证据显示计数与最近 6 条记录。底部提供「刷新」（立即重读）与「在右侧栏打开」（`nav.openTab`）两个行内操作。任务卡保持只读：写操作仍由模型工具完成，UI 不提供修改/删除验收或证据的入口。
+- **末位排序与定位**：`order: 1000`，位于内置「环境」（0）、dsh-context「上下文」（10）和活动区块（默认 200）之后。`openMissionAside` 在面板打开后持续查找区块最多约 4 秒，并在找到后的 300ms/800ms 重复对齐，以覆盖面板入场布局与区块首次异步加载；作为最后一个区块时 `scrollIntoView` 只能滚到面板允许的最大位置，因此区块顶部未必严格等于面板顶部，但会完整进入可见区域。
+- **验证**：隔离 DSH 0.3.0-rc.5 Web 环境（本地插件 + Service Console + dsh-context，复制真实 AIS 会话并注入一条未关闭任务）中，区块顺序为「环境 → 上下文 → 子智能体 → 任务卡」；三条折叠行逐项点击可展开；「在右侧栏打开」成功打开右侧完整卡；明暗主题正常；插件控制台无错误（复制会话 fixture 的 `/api/changes.summary` 404 除外）。
 
 ## 界面降噪（v0.7；部分由 v0.9 取代）
 
