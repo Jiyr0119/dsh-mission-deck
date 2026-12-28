@@ -85,11 +85,14 @@ export function MissionDockView({ snapshot, t, onOpen }: MissionDockViewProps): 
     <div
       data-dsh-mission-dock
       style={{
+        boxSizing: 'border-box',
+        width: 'calc(100% - var(--dsh-composer-side-clearance) - var(--dsh-composer-side-clearance) - var(--dsh-composer-dock-inset) - var(--dsh-composer-dock-inset) - var(--dsh-composer-dock-inset) - var(--dsh-composer-dock-inset))',
+        maxWidth: 'calc(var(--dsh-composer-card-max-width) - var(--dsh-composer-dock-inset) - var(--dsh-composer-dock-inset) - var(--dsh-composer-dock-inset) - var(--dsh-composer-dock-inset))',
         display: 'flex',
         alignItems: 'center',
         gap: 8,
         padding: '2px 2px 6px',
-        margin: 0,
+        margin: '0 auto',
         fontSize: 12,
         minWidth: 0,
       }}

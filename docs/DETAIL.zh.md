@@ -1,4 +1,4 @@
-# 任务舱 · 设计说明（v0.9.0）
+# 任务舱 · 设计说明（v0.9.1）
 
 ## 为什么是「合同」而不是「面板」
 
@@ -107,6 +107,14 @@ model ── mission_start/plan/evidence/status/close/review/verdict ──► �
 - **可访问性**：侧栏 `aria-live` 只放一条紧凑状态（`进行中 · 验收 2/6`），不再在每次 2.5 秒轮询时重播整张卡；验收标记 `aria-hidden` 并由状态文本（含屏幕阅读器文本）说明；错误块 `role="alert"`；刷新、重试与 Star 按钮至少 28px 高。颜色始终使用主题 token，明暗主题下不靠硬编码颜色。
 - **远程契约**：`TeamView` 增加可选字段 `subagents`（旧 Host 响应解析为 `null`），协议版本保持 `v: 1`；Remote 仍只有 `snapshot(sessionId)` 与 `team(sessionId)` 两个方法，不新增端点。
 
+## 悬浮任务卡与输入条宽度（v0.9.1）
+
+- **区块注册**：客户端向 `conversation.session.panel.section` 注册 `mission-deck` 区块（`order: 5`，标题取 `panel.title`，`locale: dsh-mission-deck`），与内置「环境」、dsh-context「上下文」和子智能体活动区并列。`package.json` 的 `dsh.client.inject` 增加 `@deepseek-ai/dsh-client-ui-session-panel` 作为区块声明方。
+- **`aside` 变体**：`MissionPanel` 接受 `variant: 'aside'`。它与右侧栏共享同一份快照/轮询/错误处理，但不渲染内部标题栏、团队区、提示与 Star，不声明 `height: 100%` 或自己的滚动容器；概览/验收/计划/证据使用更紧的内边距。没有任务、加载中或空快照时返回 `null`，让会话面板隐藏整个区块标题。
+- **打开任务卡**：会话面板的可见性状态私有于 `dsh-client-ui-session-panel`，没有公开的 toggle 服务。`openMissionAside()` 通过该插件发布的 `data-session-panel-toggle`、`data-session-panel-section` 与 `data-section-collapse` DOM 标记打开面板、展开折叠的区块，并用 `scrollIntoView({ block: 'start' })` 把任务区块顶部对齐到面板顶部；若区块未注册、开关不存在或已禁用，`openDeck` 回退到右侧栏标签页。该路径依赖平台 DOM 标记，平台若改名需要同步更新。
+- **输入条宽度**：沿用 Service Console 的公式：`width = calc(100% - 2*--dsh-composer-side-clearance - 4*--dsh-composer-dock-inset)`，`max-width = calc(--dsh-composer-card-max-width - 4*--dsh-composer-dock-inset)`，`margin: 0 auto`、`box-sizing: border-box`。实测 dock 为 680px（composer 卡片 712px，Service Console 规则同为 680px），任务条仍是单行状态轨。
+- **验证**：隔离 DSH 0.3.0-rc.5 Web 环境（临时 `DSH_HOME`；本地插件 + Service Console + dsh-context；复制真实 AIS 会话）中，点击输入条按钮后右侧浮出会话面板，依次可见「环境」「任务卡」「上下文」「子智能体」；面板已打开且滚到别处时，再次点击会把任务区块滚回顶部（区块顶与面板顶同一 y 坐标）。控制台 0 errors。
+
 ## 界面降噪（v0.7；部分由 v0.9 取代）
 
 - **聊天卡**：`mission_status` 与 `mission_close` 显示完整卡（验收行、证据、计划、复核、接受、历史）；`mission_start`、`mission_evidence`、`mission_plan`、`mission_review` 只显示一行紧凑摘要：状态 chip、截断的目标、`covered/total`、证据数，以及仅当 `counts.unverifiable > 0` 才出现的琥珀色不可验证条数。验收明细、证据 ref、计划步骤、review 块、历史都不进紧凑行。`mission_verdict` 只给 reviewer 用，没有聊天卡。
@@ -153,6 +161,7 @@ model ── mission_start/plan/evidence/status/close/review/verdict ──► �
 - `/deck` 文本输出与 `mission_status` 的 HEAD 取自会话工作目录，只有平台拿不到会话目录时才回退宿主 cwd。
 - **覆盖冻结只作用于历史与 `/deck list`，不作用于被选中的已关闭主卡**：v0.8 起 `history` 行、`/deck list` 与归档卡保留关闭时的 covered/total；但已关闭任务自己的卡（`/deck status`、`/deck export`、面板、`mission_status`）仍按当前 HEAD 重新判断 `stale` / `不可验证` 验收行，因此 HEAD 变化后两者可能不同。旧日志没有冻结字段时，历史/list 也回退到当前 HEAD。
 - **账本投影暂缓（v0.8）**：账本没有投影进会话日志——DSH 不允许插件向会话日志追加新的事件类型，`appendPluginRecord` 只保留给 DSH 的实验包。journal 仍是唯一实时账本，跨会话续接靠归档卡；journal 丢失即丢实时任务卡历史（已归档到 `cards/` 的副本仍在）。是否重做留给后续版本，视真实使用数据决定。
+- **悬浮任务卡依赖平台会话面板的 DOM 标记**：打开并定位「任务卡」区块使用 `data-session-panel-toggle` / `data-session-panel-section` / `data-section-collapse`，没有公开服务可调；标记不存在或改名时，按钮回退到右侧栏标签页（悬浮区块本身仍由 slot 机制渲染）。面板可见性的 `localStorage` 偏好（`dsh.sessionPanel.pinned`）归 DSH 所有，任务舱不读写它。
 - cwd 解析在 v0.8 已统一：工具用 `workingDirectory.ensure(agent)`；`/deck` 与面板有 live agent 时优先 `ensure`，拿不到 live agent 再回退 `get(session)`；异步解析在命令、面板与团队快照路径都会 await。当这些路径都拿不到目录（或 `ensure` 失败且会话查询落空）时，读取路径回退宿主 cwd——会话目录在运行中消失仍属于两者可能不一致的罕见边界。
 - 平台解析会话目录时的 `ensure` 可能修复缺失目录（平台副作用）；插件自身不写工作区，只写 journal / 归档 / reviewer 映射。
 

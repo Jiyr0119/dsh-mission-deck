@@ -28,6 +28,8 @@ export interface PanelProps {
     readonly snapshot: (sessionId: string) => Promise<SnapshotOutcome>;
     /** Injected Host read for the read-only neighbours; never throws. */
     readonly team: (sessionId: string) => Promise<TeamOutcome>;
+    /** `sidebar` fills the right-sidebar tab; `aside` renders compactly inside the floating Session panel section. */
+    readonly variant?: 'sidebar' | 'aside';
 }
 /**
  * Read-only neighbours: context budget, subagents, swarm board, tower missions.
@@ -45,4 +47,4 @@ export declare function TeamSection({ team, t }: {
  * @param props - session id, translate seat and Host reads.
  * @returns the panel.
  */
-export declare function MissionPanel(props: PanelProps): JSX.Element;
+export declare function MissionPanel(props: PanelProps): JSX.Element | null;

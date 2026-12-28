@@ -111,6 +111,13 @@ describe('MissionPanel layout', () => {
     expect(live).toContain('role="status"')
     expect(live).not.toContain('data-dsh-mission-overview')
   })
+
+  it('keeps the floating aside section empty until a mission exists', () => {
+    const html = renderToStaticMarkup(
+      <MissionPanel sessionId="s-1" t={t} snapshot={never} team={neverTeam} variant="aside" />,
+    )
+    expect(html).toBe('')
+  })
 })
 
 describe('TeamSection', () => {

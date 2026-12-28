@@ -95,6 +95,14 @@ describe('MissionDockView', () => {
     expect(html).toContain('dock.open')
     expect(calls).toBe(0)
   })
+
+  it('uses the composer width variables so it aligns with the Service Console dock', () => {
+    const html = renderView(open)
+    expect(html).toContain('--dsh-composer-side-clearance')
+    expect(html).toContain('--dsh-composer-card-max-width')
+    expect(html).toContain('--dsh-composer-dock-inset')
+    expect(html).toContain('margin:0 auto')
+  })
 })
 
 describe('dock auto-open removal', () => {

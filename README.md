@@ -52,7 +52,8 @@ The plugin registers one short standing instruction through `systemPrompt.sectio
 
 - **Chat card**: per-criterion `✓ / ! / ~ / ? / ○` (covered / evidence expired / self-report / unverifiable / no evidence), evidence kind and fingerprint, stale and unverifiable rows marked in amber; outcome, plan (numbered steps and basis), review, acceptance and history state are shown. `mission_status` and `mission_close` render the **full card**; the high-frequency tools `mission_start`, `mission_evidence`, `mission_plan` and `mission_review` render a **compact one-line summary** (status, goal, covered/total, evidence count, plus an amber unverifiable count when there is one) — the full detail stays one `mission_status` or panel click away.
 - **Right-sidebar Missions panel** (v0.2; rearranged in v0.9): follows the current conversation, polls the Host journal every 2.5 s, read-only; a failed poll keeps the previous card and shows a retry line. Since v0.9 it no longer embeds the chat bubble: separate surfaces show the overview (full goal, status, segmented coverage), acceptance, plan, evidence, and team/context, all using DSH's current semantic theme tokens in light and dark.
-- **Mission strip above the composer** (v0.6.3, `conversation.input.dock`, same place as Service Console's bar): appears by itself while the conversation has an **open** mission (status dot and label + goal + `Acceptance x/y` + a tiny segmented bar + "Open card ↗"; a mission that is ready to close still shows), and hides itself on the next 3 s poll after the mission is closed. v0.7 no longer auto-opens the Missions tab: the first mission just shows the strip, and "Open card" opens the panel when you want it; v0.9 makes the strip a lighter one-line status rail.
+- **Mission card in the floating Session panel** (v0.9.1, `conversation.session.panel.section`, id `mission-deck`): sits beside the built-in Environment, dsh-context Context and Subagents sections in the panel that floats to the right of the conversation. It shows only the mission itself (overview, acceptance, plan, evidence, history) — no repeated team data, title bar or Star — and renders nothing (no empty section) while the session has no mission.
+- **Mission strip above the composer** (v0.6.3, `conversation.input.dock`, same place as Service Console's bar): appears by itself while the conversation has an **open** mission (status dot and label + goal + `Acceptance x/y` + a tiny segmented bar + "Open card ↗"; a mission that is ready to close still shows), and hides itself on the next 3 s poll after the mission is closed. v0.7 no longer auto-opens the Missions tab; v0.9 makes the strip a lighter one-line status rail, and v0.9.1 uses the same DSH composer width variables as Service Console so the two docks align. "Open card" now prefers the floating Session panel: it opens the panel, expands a collapsed Mission section and scrolls the section top into view, falling back to the right-sidebar tab only when that panel is unavailable.
 
 ## Boundaries
 
@@ -101,7 +102,7 @@ The plugin does not force tool calls. A short standing instruction is the pressu
 
 ## Roadmap
 
-Version history (npm has 0.2.1, 0.4.0–0.6.4, 0.8.0 and 0.9.0; v0.7 ships with v0.8.0):
+Version history (in-repository versions; v0.7 ships with v0.8.0):
 
 - v0.1: three tools, `/deck status`, chat card;
 - v0.2: `mission_close`, mission history, `/deck list` + `/deck export`, right-sidebar Missions panel, standing instruction;
@@ -111,10 +112,12 @@ Version history (npm has 0.2.1, 0.4.0–0.6.4, 0.8.0 and 0.9.0; v0.7 ships with 
 - v0.6: reviewer subagent (`mission_review` / `mission_verdict`) + the `review: required` check;
 - v0.7: verifiable evidence (auto-bound HEAD, `unverifiable`, `file` checks, no-tip no longer covers), close checks mirrored in `canClose`, review-session safety, `/deck` on the session working directory with the shared lock, UI noise reduction (no auto-open, strip only while open, compact chat summaries), `scripts/compat.mjs` + fixed compatibility matrix.
 - v0.9: UI redesign — current DSH semantic theme tokens everywhere, sidebar split into overview / acceptance / plan / evidence / team & context, a one-line composer status rail, and the same segmented coverage in the full chat card; real context budget and subagent lists from Host services.
+- v0.9.1: Mission section in the floating Session panel (`conversation.session.panel.section`, beside Environment / Context); the composer strip uses Service Console's width variables, and "Open card" prefers the floating panel.
 
 Current:
 
-- **v0.9.0 (current)**: UI redesign; see [CHANGELOG.md](./CHANGELOG.md#090--2026-12-28). Seven tools, `/deck` commands and close checks are unchanged.
+- **v0.9.1 (current)**: floating Session-panel Mission section and composer width alignment; see [CHANGELOG.md](./CHANGELOG.md#091--2026-12-28).
+- **v0.9.0**: UI redesign; see [CHANGELOG.md](./CHANGELOG.md#090--2026-12-28). Seven tools, `/deck` commands and close checks are unchanged.
 - **v0.8.3**: fixed the right-sidebar mission panel always showing “读取任务卡失败: the mission channel is still mounting” — the client waited on `remote.[MISSION_NAMESPACE]` but read the hardcoded `.mission` property, so its face stayed `null`; it now reads `remote[MISSION_NAMESPACE]` (`jiyr0119MissionDeck`). Adds a client-apply wiring regression test. The v0.8.2 Star prompt and all other behavior are unchanged.
 - **v0.8.2**: Star prompt — the right-sidebar Missions panel ends with a localized `star.ask` + `star.cta` row (zh/en) linking to the GitHub repository in a new tab, and the README starts with a centered Star call-to-action; the link is a plain anchor with no request, file write or Remote call. Behavior, seven tools, config fields and dependencies are unchanged from v0.8.1.
 - **v0.8.1**: DSH 0.3.0-rc.5 compatibility — the platform devDependency `@deepseek-ai/dsh-typert-protocol` moves from `0.3.0-rc.4` to `0.3.0-rc.5`; `engines.dsh` stays `>=0.3.0-rc.1 <0.4.0-0`, and the declared `@deepseek-ai/cordis` / `@deepseek-ai/schemastery` ranges are unchanged; the pinned version in `scripts/compat.mjs` and `.github/workflows/compat.yml` moves to `0.3.0-rc.5`; the Remote contract, sidebar/input slots, client injections and host service interfaces were checked against the rc.4 and rc.5 release packages and did not change, so behavior is identical to v0.8.

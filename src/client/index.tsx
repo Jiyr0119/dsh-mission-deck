@@ -1,13 +1,16 @@
 /**
  * 任务舱 / Mission Deck — browser half.
  *
- * Two contributions:
+ * Three contributions:
  * 1. a keyed `tool.call.toolview` entry per mission tool, so the chat renders the card
  *    instead of a raw JSON row;
  * 2. a right-sidebar tab (v0.2): `sidebarRightTabs.register` declares the tab type and
  *    the keyed `sidebar.right.pane.tab` slot renders the live card for the current
  *    session, read through the plugin's own Typert Remote namespace
- *    (`ctx.remote[MISSION_NAMESPACE]`).
+ *    (`ctx.remote[MISSION_NAMESPACE]`);
+ * 3. a section in the floating Session panel (`conversation.session.panel.section`,
+ *    the same panel that hosts Environment / Context), so the mission card can sit
+ *    beside the conversation instead of only in the right sidebar.
  *
  * Slot writes go through `registerSlot()`, which owns the explicit priority, the
  * duplicate-apply guard and the catch that keeps a delayed-declaration failure from
@@ -66,6 +69,9 @@ const FULL_CARD_TOOLS: ReadonlySet<string> = new Set(['mission_status', 'mission
  */
 const SIDEBAR_PRIORITY = 0
 
+/** Stable id of the Mission section in the floating Session panel. */
+export const ASIDE_SECTION_ID = 'mission-deck'
+
 interface LocaleLike {
   register(ns: string, id: string, dict: Record<string, string>): () => void
   bind(ns: string): (key: string) => string
@@ -104,7 +110,51 @@ function DeckGlyph({ size = 15 }: { size?: number }): JSX.Element {
 }
 
 /**
- * Mount the card registrations, the sidebar tab and the Remote contribution.
+ * Open the floating Session panel and bring the Mission section into view.
+ *
+ * The Session panel has no public toggle service (its visibility is private to
+ * `dsh-client-ui-session-panel`), so this uses the stable DOM marks the panel publishes:
+ * the header toggle and the per-section `data-session-panel-section` attribute. Returns
+ * false when the section or a usable toggle is absent, letting the caller fall back to
+ * the right-sidebar tab.
+ * @param slots - slot ledger used to confirm this plugin's section is registered.
+ * @returns true when a Session panel was found and opened or revealed.
+ */
+export function openMissionAside(
+  slots: SlotsLike,
+  doc: Pick<Document, 'querySelector' | 'querySelectorAll'> | undefined = typeof document === 'undefined' ? undefined : document,
+): boolean {
+  if (doc === undefined) return false
+  const entries = typeof slots.entries === 'function' ? slots.entries('conversation.session.panel.section') : []
+  if (!entries.some((entry) => entry.options.id === ASIDE_SECTION_ID)) return false
+  const toggles = [...doc.querySelectorAll<HTMLElement>('[data-session-panel-toggle]')]
+  const toggle = toggles.find((element) => element.getClientRects().length > 0) ?? toggles[0]
+  if (toggle === undefined || toggle.getAttribute('aria-disabled') === 'true') return false
+  const alreadyOpen = toggle.getAttribute('aria-expanded') === 'true'
+  if (!alreadyOpen) toggle.click()
+  let tries = 0
+  const reveal = (): void => {
+    const section = doc.querySelector<HTMLElement>(`[data-session-panel-section="${ASIDE_SECTION_ID}"]`)
+    if (section === null) {
+      tries += 1
+      if (tries <= 6) setTimeout(reveal, 60)
+      return
+    }
+    if (section.hasAttribute('data-section-collapsed')) {
+      section.querySelector<HTMLElement>('[data-section-collapse]')?.click()
+    }
+    // The Mission section is taller than the panel; align its top so the overview is
+    // what "Open card" shows, not the bottom of the evidence list.
+    section.scrollIntoView({ block: 'start', behavior: 'smooth' })
+  }
+  if (alreadyOpen) reveal()
+  else setTimeout(reveal, 60)
+  return true
+}
+
+/**
+ * Mount the card registrations, the sidebar tab, the Session-panel section and the
+ * Remote contribution.
  * @param ctx - the browser plugin context.
  */
 export function apply(ctx: CtxLike): void {
@@ -294,6 +344,28 @@ export function apply(ctx: CtxLike): void {
     console.warn(`[${NS}] right sidebar unavailable; the panel tab is not mounted:`, error)
   }
 
+  // ---------- floating Session panel section: beside Environment / Context ----------
+  try {
+    registerSlot(ctx, slots, {
+      name: 'conversation.session.panel.section',
+      id: ASIDE_SECTION_ID,
+      order: 5,
+      label: () => translate('panel.title'),
+      locale: NS,
+      priority: SIDEBAR_PRIORITY,
+      inject: () => ({
+        snapshot: (sessionId: string) => callSnapshot(face, sessionId),
+        team: (sessionId: string) => callTeam(face, sessionId),
+      }),
+    }, ((props: PanelProps) => (
+      <SafeBoundary fallback={null}>
+        <MissionPanel {...props} variant="aside" />
+      </SafeBoundary>
+    )) as never)
+  } catch (error) {
+    console.warn(`[${NS}] session panel section unavailable; the floating task card is not mounted:`, error)
+  }
+
   // ---------- composer dock: the card stays visible during the conversation ----------
   try {
     registerSlot(ctx, slots, {
@@ -305,6 +377,11 @@ export function apply(ctx: CtxLike): void {
       inject: () => ({
         snapshot: (sessionId: string) => callSnapshot(face, sessionId),
         openDeck: () => {
+          try {
+            if (openMissionAside(slots)) return
+          } catch {
+            /* the floating Session panel is unavailable; fall back to the tab */
+          }
           try {
             nav?.openTab?.(TAB_KIND)
           } catch {

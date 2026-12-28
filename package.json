@@ -1,7 +1,7 @@
 {
   "name": "@jiyr0119/dsh-mission-deck",
-  "version": "0.9.0",
-  "description": "任务舱 — 会话语义级任务卡：开任务冻结验收标准、每条交付记一条证据、实测证据自动绑定 HEAD、无指纹或 HEAD 未知标为不可验证、HEAD 变了自动标 stale、计划只记录并随续接恢复、关闭时校验覆盖并冻结历史口径；七个工具 + /deck + 右侧栏只读面板（重做后的任务卡、输入条，以及上下文预算与子智能体列表）。插件自身不联网、不改会话，仅复核时拉起一个只读复核子 agent。 | Mission Deck: freeze acceptance criteria, record receipts, auto-bind measured evidence to HEAD, mark missing/unknown fingerprints unverifiable, go stale when HEAD moves, record plans that carry through resume, and verify and freeze coverage on close — seven tools, /deck, and a read-only sidebar panel with redesigned cards, a composer strip, and real context-budget and subagent lists. No network calls from the plugin and no session edits; its only agent start is one read-only reviewer subagent for mission_review.",
+  "version": "0.9.1",
+  "description": "任务舱 — 会话语义级任务卡：开任务冻结验收标准、每条交付记一条证据、实测证据自动绑定 HEAD、无指纹或 HEAD 未知标为不可验证、HEAD 变了自动标 stale、计划只记录并随续接恢复、关闭时校验覆盖并冻结历史口径；七个工具 + /deck + 右侧栏只读面板 + 会话悬浮面板里的任务卡区块（与输入框上方的任务条同宽对齐 Service Console）。插件自身不联网、不改会话，仅复核时拉起一个只读复核子 agent。 | Mission Deck: freeze acceptance criteria, record receipts, auto-bind measured evidence to HEAD, mark missing/unknown fingerprints unverifiable, go stale when HEAD moves, record plans that carry through resume, and verify and freeze coverage on close — seven tools, /deck, a read-only sidebar panel and a Mission section in the floating Session panel, with a composer strip aligned to Service Console. No network calls from the plugin and no session edits; its only agent start is one read-only reviewer subagent for mission_review.",
   "license": "MIT",
   "type": "module",
   "main": "lib/index.js",
@@ -60,6 +60,7 @@
         "@deepseek-ai/dsh-client-locale",
         "@deepseek-ai/dsh-client-ui-tool",
         "@deepseek-ai/dsh-client-ui-sidebar-right",
+        "@deepseek-ai/dsh-client-ui-session-panel",
         "@deepseek-ai/dsh-client-ui-renderer"
       ]
     }

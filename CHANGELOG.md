@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.9.1 — 2026-12-28
+
+**任务卡进入会话悬浮面板，任务条与 Service Console 同宽。**
+
+### Added
+
+- **悬浮面板区块。** 客户端向 `conversation.session.panel.section` 注册 `mission-deck` 区块（`order: 5`，标题为 `panel.title`），与内置「环境」、dsh-context「上下文」、子智能体并列。`MissionPanel` 增加 `aside` 变体：不重复标题栏、团队区、提示与 Star，不建立第二层滚动；没有任务、加载中或空任务时返回 `null`，区块标题随之隐藏。`dsh.client.inject` 增加 `@deepseek-ai/dsh-client-ui-session-panel`。
+- **打开任务卡优先进入悬浮面板。** 输入条按钮调用 `openMissionAside`：打开会话面板（已打开时不再切换），展开被折叠的任务区并把区块顶部对齐到面板顶部（`scrollIntoView({ block: 'start' })`）；面板、区块或开关不可用时回退到原右侧栏标签页。
+- **测试。** 新增区块注册断言、`openMissionAside` 的缺失/禁用/已打开定位用例、输入条 composer 宽度变量断言，以及 `aside` 无任务不渲染用例。
+
+### Changed
+
+- **任务条宽度对齐 Service Console。** 输入条使用与 Service Console 相同的 DSH composer 宽度变量：`--dsh-composer-side-clearance`、`--dsh-composer-dock-inset`、`--dsh-composer-card-max-width`，居中并设置 `max-width` 与 `box-sizing: border-box`。实测 dock 宽 680px（composer 卡片 712px，Service Console 规则同为 680px），仍是单行无卡片底色的状态轨。
+- **悬浮任务卡密度。** 280px 覆盖模式与 300–360px 停靠模式下，概览/验收/计划/证据使用更紧的内边距；长验收文本正常换行，明暗主题与对比度沿用 v0.9.0 的 token 与 `toneText`。
+
+### Verified
+
+- `pnpm typecheck`、`pnpm test`（13 个文件、203 项）、`pnpm build`、`pnpm smoke`。
+- 隔离 DSH 0.3.0-rc.5 Web 环境（临时 `DSH_HOME`，本地插件 + Service Console + dsh-context，复制真实 AIS 会话）：点击输入条「打开任务卡 ↗」后会话悬浮面板打开，侧栏依次可见「环境」「任务卡」「上下文」「子智能体」；再次点击时任务区块顶部与面板顶部对齐（同一 y 坐标）；明暗主题正常，控制台 0 errors。
+
 ## 0.9.0 — 2026-12-28
 
 **界面重做：任务舱现在使用 DSH 原生主题，并把任务条、侧栏任务卡和聊天卡重排成清晰的层级；侧栏团队区能显示真实上下文预算与子智能体列表。**

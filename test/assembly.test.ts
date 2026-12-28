@@ -27,6 +27,7 @@ describe('assembly identity', () => {
     expect(manifest.dsh.client?.platform).toBe('web')
     expect(manifest.dsh.client?.inject).toContain('@deepseek-ai/dsh-client-ui-tool')
     expect(manifest.dsh.client?.inject).toContain('@deepseek-ai/dsh-client-ui-sidebar-right')
+    expect(manifest.dsh.client?.inject).toContain('@deepseek-ai/dsh-client-ui-session-panel')
   })
 
   it('quotes the scoped package name in the composition patch', () => {

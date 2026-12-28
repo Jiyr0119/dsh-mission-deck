@@ -1,12 +1,17 @@
-import { describe, expect, it } from 'vitest'
-import { apply } from '../src/client/index'
+import { describe, expect, it, vi } from 'vitest'
+import { apply, openMissionAside, ASIDE_SECTION_ID } from '../src/client/index'
 import type { MissionFace } from '../src/client/remote'
+import type { SlotsLike } from '../src/client/register-slot'
 import { MISSION_NAMESPACE, PACKAGE_NAME, emptySnapshot } from '../src/shared'
 
 interface Registration {
   readonly options: {
     readonly name: string
     readonly key?: string
+    readonly id?: string
+    readonly order?: number
+    readonly label?: string | (() => string)
+    readonly locale?: string
     readonly inject?: () => Record<string, unknown>
   }
   readonly component: unknown
@@ -22,7 +27,7 @@ function harness(): {
 } {
   const registrations: Registration[] = []
   const slots = {
-    spec: () => ({ kind: 'keyed' as const }),
+    spec: (name: string) => ({ kind: name === 'conversation.session.panel.section' ? 'list' as const : 'keyed' as const }),
     entries: () => [],
     inject: (_name: string, callback: () => (() => void) | void) => {
       const dispose = callback()
@@ -92,5 +97,64 @@ describe('client apply wiring', () => {
       snapshot: (sessionId: string) => Promise<{ ok: boolean }>
     }
     expect((await injected.snapshot('session-1')).ok).toBe(true)
+  })
+
+  it('registers a Mission section in the floating Session panel', () => {
+    const { ctx, registrations } = harness()
+    apply(ctx)
+    const section = registrations.find((entry) => entry.options.name === 'conversation.session.panel.section')
+    expect(section?.options.id).toBe(ASIDE_SECTION_ID)
+    expect(section?.options.id).toBe('mission-deck')
+    expect(section?.options.order).toBe(5)
+    expect(section?.options.locale).toBe('dsh-mission-deck')
+    expect(typeof section?.options.label).toBe('function')
+    expect((section?.options.label as () => string)()).toBe('任务卡')
+  })
+})
+
+describe('openMissionAside', () => {
+  const fakeSlots = (entries: readonly { options: { id?: string } }[]): SlotsLike => ({
+    entries: () => entries as never,
+    inject: () => () => {},
+    register: () => () => {},
+  })
+
+  it('returns false when the section is not registered', () => {
+    expect(openMissionAside(fakeSlots([]), undefined)).toBe(false)
+  })
+
+  it('returns false when the Session panel toggle is absent or disabled', () => {
+    const slots = fakeSlots([{ options: { id: ASIDE_SECTION_ID } }])
+    expect(openMissionAside(slots, { querySelectorAll: () => [], querySelector: () => null } as never)).toBe(false)
+    const disabled = { getClientRects: () => [{}], getAttribute: (name: string) => name === 'aria-disabled' ? 'true' : null }
+    expect(openMissionAside(slots, {
+      querySelectorAll: () => [disabled],
+      querySelector: () => null,
+    } as never)).toBe(false)
+  })
+
+  it('reveals and uncollapses the section when the Session panel is already open', () => {
+    const slots = fakeSlots([{ options: { id: ASIDE_SECTION_ID } }])
+    const click = vi.fn()
+    const collapse = vi.fn()
+    const scrollIntoView = vi.fn()
+    const toggle = {
+      click,
+      getClientRects: () => [{}],
+      getAttribute: (name: string) => name === 'aria-expanded' ? 'true' : null,
+    }
+    const section = {
+      hasAttribute: (name: string) => name === 'data-section-collapsed',
+      querySelector: (selector: string) => selector === '[data-section-collapse]' ? { click: collapse } : null,
+      scrollIntoView,
+    }
+    const doc = {
+      querySelectorAll: (selector: string) => selector === '[data-session-panel-toggle]' ? [toggle] : [],
+      querySelector: (selector: string) => selector === `[data-session-panel-section="${ASIDE_SECTION_ID}"]` ? section : null,
+    }
+    expect(openMissionAside(slots, doc as never)).toBe(true)
+    expect(click).not.toHaveBeenCalled()
+    expect(collapse).toHaveBeenCalledTimes(1)
+    expect(scrollIntoView).toHaveBeenCalledTimes(1)
   })
 })

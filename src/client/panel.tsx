@@ -51,6 +51,8 @@ export interface PanelProps {
   readonly snapshot: (sessionId: string) => Promise<SnapshotOutcome>
   /** Injected Host read for the read-only neighbours; never throws. */
   readonly team: (sessionId: string) => Promise<TeamOutcome>
+  /** `sidebar` fills the right-sidebar tab; `aside` renders compactly inside the floating Session panel section. */
+  readonly variant?: 'sidebar' | 'aside'
 }
 
 interface ViewState {
@@ -258,8 +260,9 @@ function StarRow({ t }: { readonly t: (key: string) => string }): JSX.Element {
  * @param props - session id, translate seat and Host reads.
  * @returns the panel.
  */
-export function MissionPanel(props: PanelProps): JSX.Element {
+export function MissionPanel(props: PanelProps): JSX.Element | null {
   const { sessionId, t } = props
+  const aside = props.variant === 'aside'
   const snapshotRef = useRef(props.snapshot)
   snapshotRef.current = props.snapshot
   const teamRef = useRef(props.team)
@@ -336,42 +339,52 @@ export function MissionPanel(props: PanelProps): JSX.Element {
             ? `${t(status.key)} · ${t('card.acceptance')} ${coverage.covered}/${coverage.total}`
             : ''
   const statusColor = status === null ? COLORS.idle : toneColor(status.tone)
+  // The floating Session panel is a narrow (280–360px) section inside a panel that
+  // already supplies its own title bar, scroll container, context and subagent blocks.
+  // It renders nothing while loading or when there is no mission, so the section title
+  // does not claim space for an empty card.
+  if (aside && (snapshot === undefined ? state.phase !== 'error' : snapshot.empty === true)) return null
 
   return (
     <div
       data-dsh-mission-panel
+      data-dsh-mission-variant={aside ? 'aside' : 'sidebar'}
       aria-busy={state.phase === 'loading'}
-      style={{ padding: '0 14px 14px', display: 'flex', flexDirection: 'column', gap: 12, height: '100%', overflow: 'auto', boxSizing: 'border-box' }}
+      style={aside
+        ? { padding: '2px 0 4px', display: 'flex', flexDirection: 'column', gap: 8, minWidth: 0 }
+        : { padding: '0 14px 14px', display: 'flex', flexDirection: 'column', gap: 12, height: '100%', overflow: 'auto', boxSizing: 'border-box' }}
     >
-      <div style={{ display: 'flex', alignItems: 'center', gap: 8, paddingTop: 12 }}>
-        <span style={{ fontSize: 14, fontWeight: 600, color: COLORS.text }}>{t('panel.title')}</span>
-        <span style={{ flex: 1 }} />
-        <button
-          type="button"
-          onClick={refresh}
-          aria-label={t('panel.refresh')}
-          title={t('panel.refresh')}
-          style={{
-            flex: 'none',
-            width: 28,
-            height: 28,
-            display: 'inline-flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            color: COLORS.muted,
-            background: 'transparent',
-            border: `1px solid ${COLORS.line}`,
-            borderRadius: 8,
-            padding: 0,
-            cursor: 'pointer',
-          }}
-        >
-          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-            <path d="M13.5 8a5.5 5.5 0 1 1-1.7-3.98" />
-            <path d="M13.5 2.8v2.9h-2.9" />
-          </svg>
-        </button>
-      </div>
+      {!aside && (
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, paddingTop: 12 }}>
+          <span style={{ fontSize: 14, fontWeight: 600, color: COLORS.text }}>{t('panel.title')}</span>
+          <span style={{ flex: 1 }} />
+          <button
+            type="button"
+            onClick={refresh}
+            aria-label={t('panel.refresh')}
+            title={t('panel.refresh')}
+            style={{
+              flex: 'none',
+              width: 28,
+              height: 28,
+              display: 'inline-flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              color: COLORS.muted,
+              background: 'transparent',
+              border: `1px solid ${COLORS.line}`,
+              borderRadius: 8,
+              padding: 0,
+              cursor: 'pointer',
+            }}
+          >
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M13.5 8a5.5 5.5 0 1 1-1.7-3.98" />
+              <path d="M13.5 2.8v2.9h-2.9" />
+            </svg>
+          </button>
+        </div>
+      )}
 
       <span role="status" aria-live="polite" style={SR_ONLY}>{announcement}</span>
 
@@ -404,31 +417,31 @@ export function MissionPanel(props: PanelProps): JSX.Element {
 
       {mission !== undefined && (
         <>
-          <SurfaceCard data="overview" style={{ padding: '13px 14px 13px 16px', boxShadow: `inset 3px 0 0 ${statusColor}` }}>
+          <SurfaceCard data="overview" style={{ padding: aside ? '11px 11px 11px 13px' : '13px 14px 13px 16px', boxShadow: `inset 3px 0 0 ${statusColor}` }}>
             <OverviewBlock snapshot={mission} t={t} variant="panel" />
           </SurfaceCard>
-          <SurfaceCard data="acceptance">
+          <SurfaceCard data="acceptance" style={aside ? { padding: '10px 11px' } : undefined}>
             <AcceptanceBlock snapshot={mission} t={t} />
           </SurfaceCard>
           {mission.plan !== null && (
-            <SurfaceCard data="plan">
+            <SurfaceCard data="plan" style={aside ? { padding: '10px 11px' } : undefined}>
               <PlanBlock plan={mission.plan} t={t} />
             </SurfaceCard>
           )}
           {mission.evidence.length > 0 && (
-            <SurfaceCard data="evidence">
+            <SurfaceCard data="evidence" style={aside ? { padding: '10px 11px' } : undefined}>
               <EvidenceBlock snapshot={mission} t={t} />
             </SurfaceCard>
           )}
           {mission.history.length > 0 && (
-            <SurfaceCard data="history">
+            <SurfaceCard data="history" style={aside ? { padding: '10px 11px' } : undefined}>
               <HistoryBlock snapshot={mission} t={t} />
             </SurfaceCard>
           )}
         </>
       )}
 
-      {session && state.team !== undefined && <TeamSection team={state.team} t={t} />}
+      {!aside && session && state.team !== undefined && <TeamSection team={state.team} t={t} />}
 
       {state.error !== undefined && snapshot !== undefined && (
         <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 8, fontSize: 11, color: toneText('amber') }}>
@@ -443,11 +456,11 @@ export function MissionPanel(props: PanelProps): JSX.Element {
         </div>
       )}
 
-      {mission !== undefined && (
+      {!aside && mission !== undefined && (
         <p style={{ fontSize: 11, color: COLORS.faint, margin: 0, lineHeight: 1.6 }}>{t('panel.hint')}</p>
       )}
 
-      <StarRow t={t} />
+      {!aside && <StarRow t={t} />}
     </div>
   )
 }

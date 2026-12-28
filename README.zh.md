@@ -52,7 +52,8 @@ dsh plugin --profile desktop add @jiyr0119/dsh-mission-deck
 
 - **聊天内卡片**：验收逐条 `✓ / ! / ~ / ? / ○`（已覆盖 / 证据已过期 / 自述 / 不可验证 / 无证据），显示证据类型、指纹、结果、计划（含编号步骤与依据）、复核、接受与历史状态，stale 与不可验证行用琥珀色标记；`mission_status` 与 `mission_close` 显示**完整卡**；高频工具 `mission_start`、`mission_evidence`、`mission_plan`、`mission_review` 只显示**一行紧凑摘要**（状态、目标、覆盖数、证据数；有不可验证证据时追加琥珀色的不可验证条数）——完整明细随时用 `mission_status` 或面板查看。
 - **右侧栏「任务」面板**（v0.2；v0.9 重排）：跟着当前会话走，2.5 秒轮询 Host 任务日志，只读；读取失败保留上一张卡并显示重试行。v0.9 起不再直接嵌入聊天气泡，而是由概览（完整目标 + 状态 + 分段覆盖进度）、验收、计划、证据、团队与上下文逐张卡片组成；侧栏使用 DSH 当前语义 token，明暗主题保持同一套层次。
-- **输入框上方的任务条**（v0.6.3，`conversation.input.dock`，与服务控制台同一位置）：对话里有**未关闭**任务时才出现（状态点 + 状态 + 目标 + `验收 x/y` + 微型分段条 + 「打开任务卡 ↗」；待确认交付的任务仍显示），任务关闭后在下一次 3 秒轮询时消失。v0.7 不再自动打开右侧栏「任务」标签页：首次出现任务只显示任务条，点「打开任务卡」才会打开面板；v0.9 把任务条改成更轻的单行状态轨。
+- **会话悬浮面板里的任务卡**（v0.9.1，`conversation.session.panel.section`，id `mission-deck`）：在「会话面板」里与「环境」、dsh-context「上下文」、子智能体并列，随面板悬浮在对话右侧。区块只显示任务自身（概览、验收、计划、证据、历史），不重复团队数据、标题栏与 Star；没有任务时不渲染，不占空区块。
+- **输入框上方的任务条**（v0.6.3，`conversation.input.dock`，与服务控制台同一位置）：对话里有**未关闭**任务时才出现（状态点 + 状态 + 目标 + `验收 x/y` + 微型分段条 + 「打开任务卡 ↗」；待确认交付的任务仍显示），任务关闭后在下一次 3 秒轮询时消失。v0.9 把任务条改成更轻的单行状态轨，v0.9.1 使用 DSH composer 宽度变量，与 Service Console 同宽并居中对齐。点击「打开任务卡」优先打开并定位会话悬浮面板里的任务区块（折叠时展开、长区块滚到顶部），只有会话面板不可用时才回退到右侧栏「任务」标签页。
 
 ## 边界
 
@@ -101,7 +102,7 @@ v0.8 移除了 `gate` 配置，只剩五个配置项：计划只记录，计划�
 
 ## 路线图
 
-版本历史（npm 已有 0.2.1、0.4.0–0.6.4、0.8.0 与 0.9.0；v0.7 起随 v0.8.0 发布）：
+版本历史（仓库内版本；v0.7 起随 v0.8.0 发布）：
 
 - v0.1：三个工具 + `/deck status` + 聊天内卡片；
 - v0.2：`mission_close` + 多任务历史 + `/deck list` + `/deck export` + 右侧栏「任务」面板 + 常驻提示；
@@ -111,10 +112,12 @@ v0.8 移除了 `gate` 配置，只剩五个配置项：计划只记录，计划�
 - v0.6：复核子 agent（`mission_review` / `mission_verdict`）+ `review: required` 检查；
 - v0.7：可核验证据（自动绑定 HEAD、`unverifiable`、`file` 校验、无 tip 不再算覆盖）、`canClose` 对齐关闭检查、复核会话安全、`/deck` 走会话工作目录并共享锁、界面降噪（不自动开标签页、任务条仅未关闭时显示、聊天卡紧凑摘要）、`scripts/compat.mjs` 与修复后的兼容矩阵。
 - v0.9：界面重做——全部改用 DSH 当前语义 token，侧栏拆为概览 / 验收 / 计划 / 证据 / 团队与上下文，任务条改为单行状态轨，聊天完整卡复用分段进度；上下文预算与子智能体列表接入真实 Host 数据。
+- v0.9.1：任务卡注册进会话悬浮面板（与 `conversation.session.panel.section` 的环境/上下文并列）；任务条宽度对齐 Service Console，打开任务卡优先定位悬浮面板。
 
 当前：
 
-- **v0.9.0（当前）**：界面重做，详见 [CHANGELOG.md](./CHANGELOG.md#090--2026-12-28)。七个工具、`/deck` 命令与关闭规则不变。
+- **v0.9.1（当前）**：会话悬浮面板任务区块与任务条宽度对齐，详见 [CHANGELOG.md](./CHANGELOG.md#091--2026-12-28)。
+- **v0.9.0**：界面重做，详见 [CHANGELOG.md](./CHANGELOG.md#090--2026-12-28)。七个工具、`/deck` 命令与关闭规则不变。
 - **v0.8.3**：修复右侧栏任务面板一直显示「读取任务卡失败：the mission channel is still mounting」——客户端按 `remote.[MISSION_NAMESPACE]` 等待，却写死读取 `.mission` 属性，导致 face 永远是 `null`；现改为读取 `remote[MISSION_NAMESPACE]`（`jiyr0119MissionDeck`）。新增 client apply 接线回归测试。v0.8.2 的 Star 引导与其余行为不变。
 - **v0.8.2**：给一颗 Star 引导——右侧栏「任务」面板底部新增一行本地化的 `star.ask` + `star.cta`（中文 / 英文），在新标签页打开本仓库 GitHub 主页；README 顶部新增居中 Star CTA。链接是普通外链，点击不联网、不写文件、不触发 Remote。任务卡行为、七个工具、配置项与依赖相对 v0.8.1 均不变。
 - **v0.8.1**：适配 DSH 0.3.0-rc.5——平台 devDependency `@deepseek-ai/dsh-typert-protocol` 从 `0.3.0-rc.4` 对齐到 `0.3.0-rc.5`，`engines.dsh` 保持 `>=0.3.0-rc.1 <0.4.0-0`，`@deepseek-ai/cordis` / `@deepseek-ai/schemastery` 的声明范围不变；`scripts/compat.mjs` 与 `.github/workflows/compat.yml` 的 pinned 版本同步到 `0.3.0-rc.5`；Remote 契约、侧栏/输入框槽位、Client 注入与 Host 服务接口经 rc.4→rc.5 发布包核对无变化，功能与 v0.8 相同。
