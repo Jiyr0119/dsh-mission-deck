@@ -1,6 +1,6 @@
 {
   "name": "@jiyr0119/dsh-mission-deck",
-  "version": "0.10.0",
+  "version": "0.10.1",
   "description": "任务舱 — 会话语义级任务卡：开任务冻结验收标准、每条交付记一条证据、实测证据自动绑定 HEAD、无指纹或 HEAD 未知标为不可验证、HEAD 变了自动标 stale、计划只记录并随续接恢复、关闭时校验覆盖并冻结历史口径；七个工具 + /deck + 右侧栏唯一实时「任务卡」（覆盖环与证据构成图、验收/证据筛选联动与反查、下一步引导、显示全部、复制 ref、打开文件证据）+ 聊天只读快照 + 会话悬浮面板「当前任务」摘要（任务条、悬浮按钮与聊天快照三处入口均直达右侧栏）+ 输入框上方任务条。插件自身不联网、不改会话，仅复核时拉起一个只读复核子 agent。 | Mission Deck: freeze acceptance criteria, record receipts, auto-bind measured evidence to HEAD, mark missing/unknown fingerprints unverifiable, go stale when HEAD moves, record plans that carry through resume, and verify and freeze coverage on close — seven tools, /deck, one live right-sidebar Mission card (coverage ring and evidence composition, linked acceptance/evidence filters, next-step guidance, show-all, copy refs, open file evidence), read-only chat snapshots, a Current mission summary in the floating Session panel (the strip, the summary button and the chat snapshot all open the sidebar first), and a composer strip. No network calls from the plugin and no session edits; its only agent start is one read-only reviewer subagent for mission_review.",
   "license": "MIT",
   "type": "module",

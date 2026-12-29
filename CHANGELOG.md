@@ -1,5 +1,45 @@
 # Changelog
 
+## 0.10.1 — 2026-12-29
+
+**修复会话工作目录解析：工具、`/deck` 与右侧栏按会话自身记录的目录（`workingDirectory` 投影 / Session header）及冷会话观察解析 cwd，不再把 DSH profile 目录当成会话仓库；其他会话的实测证据不再被误标 `unverifiable`。**
+
+### Fixed
+
+- **用户可见影响：其他会话的实测证据被标 `unverifiable`，`mission_close(delivered)` 不可达。** 在 Desktop 等宿主中，会话工作目录曾被解析为 DSH 配置目录（例如 `/Users/jonathan/.dsh/profiles/desktop`）而不是会话 workspace 的 Git 仓库：相对 `file` 证据按 profile 目录校验，HEAD 也在 profile 目录查不到，于是所有实测证据都不可验证、只能以 `partial` 收尾。修复后，只要会话在 `workingDirectory` 投影或 Session `header.cwd` 里记录了项目目录，工具、`/deck` 与面板就按该目录解析 `file` 证据并绑定项目 HEAD。
+- **根因 1：cwd 服务在 `apply()` 时被缓存。** `src/index.ts` 曾在插件挂载时一次性读取 `workingDirectory`、`sessions`、`agents` 并闭包缓存；这些服务晚于插件挂载时缓存为 `undefined`，之后永远不再刷新。现在每次解析都通过 `cwdServices()` 惰性 `ctx.get(...)` 读取 `workingDirectory`、`sessions`、`agents`、`sessionProjections`、`sessionQuery`。
+- **根因 2：冷会话与无常驻 Agent 的会话缺少解析路径。** 旧逻辑只查 live Agent 的 `workingDirectory.ensure` 与 live Session 的 `workingDirectory.get`；冷会话（无 live Agent，`sessions.get` 也拿不到）没有可用来源。新增 `src/host/cwd.ts`（`resolveAgentCwd` / `resolveSessionCwd` / `sessionDirectory` / `isUsableDirectory`），解析顺序为：
+  - live Agent（工具调用携带的 Agent，或 `agents.get(sessionId)`）：其 Session 的 `workingDirectory` 投影 → Session `header.cwd`（原始项目目录）→ 仅在两者都没有记录目录时调用 `workingDirectory.ensure(agent)`（校验/修复）；
+  - live Session（`sessions.get(sessionId)`）：`workingDirectory` 投影 → `header.cwd` → 仅当会话完全没有记录目录时调用 `workingDirectory.get(session)`（部署默认）；
+  - 冷会话：通过 `sessionQuery.observeSession(sessionId, { projectionMode: 'all' })` 读取投影 `values.workingDirectory`，回退 `observation.header.cwd`，并始终在 `finally` 中 `disposeObservation` 释放观察租约；因此 Host 进程 cwd 不是仓库时，冷会话面板仍按 workspace 解析 HEAD；
+  - 所有来源都失败时返回 `null`、不抛错；调用方保留宿主进程 cwd 作为最后兜底（仅当会话没有任何可用目录来源时才会走到）。
+- **根因 3：解析失败时的宿主 cwd 兜底被误当成会话目录。** 旧路径在服务缺失或会话没有 live Agent 时直接回退 `process.cwd()`；在 Desktop 下这是 DSH profile 目录。新的解析在会话有投影或 `header.cwd` 时不会经过宿主 cwd，只有全部来源都为空时才沿用既有兜底。
+- **接线与类型。** `src/host/adapters.ts` 的 `SessionQueryLike.observeSession` 补充 `projectionMode?: 'all' | 'none'` 与 `header?: { cwd?: unknown }`；`src/index.ts` 的 `cwdOfSession` / `cwdOfAgent` 改为调用 `src/host/cwd.ts`。未改 DSH、mission journal、schema 或客户端界面。
+
+### Added
+
+- **`src/host/cwd.ts`**：`resolveAgentCwd`、`resolveSessionCwd`、`sessionDirectory`、`isUsableDirectory`，以及 `CwdServices` / `SessionCwdLike` / `AgentCwdLike` / `WorkingDirectoryLike` / `AgentsLike` 类型；服务对象由调用方在每次解析时注入，所有失败降级为 `null`。
+- **`test/cwd.test.ts`**（16 项）：`isUsableDirectory`、`sessionDirectory`（投影优先于 header、header 回退、两者皆无）、`resolveAgentCwd`（无服务仅 Agent Session header、投影优先、仅在无记录目录时 `ensure`、回退 Session 查询且不递归 `agents.get`、全失败返回 `null`）、`resolveSessionCwd`（live Agent、live Session header 优先于部署默认、仅无记录目录才用 `workingDirectory.get`、`agents.get` 回退、冷观察投影 / header 与 `disposeObservation`、异常降级并仍释放观察）。
+- **`test/host-cwd-apply.test.ts`**（2 项集成）：`apply()` 之后才挂载 `sessions` 服务仍能按会话目录校验 `file` 证据；完全没有 cwd 服务时从 Agent Session 的 `header.cwd` 解析目录。
+
+### Unchanged
+
+- 七个工具的名称、参数与返回行为；`/deck` 子命令；五项配置（`dataDir`、`maxAcceptance`、`acceptance`、`review`、`reviewProvider`）；journal 位置、事件格式与 `0600` 权限；归档与复核映射；`digestOfFields`；关闭 / 证据 / 复核判定；快照字段（`evidence[].acceptance`、`closePolicy`）；Remote `snapshot` / `team` 契约；全部 UI 行为与文案；DSH 兼容基线 0.4.0-rc.1（`engines.dsh` `>=0.4.0-rc.1 <0.5.0-0`、`@deepseek-ai/cordis` `~4.3.0`、`@deepseek-ai/dsh-typert-protocol` `0.4.0-rc.1`）。没有新增配置项、运行时依赖或网络请求，仍不写工作区；改动仅限 cwd 解析内部接线。
+
+### Verified
+
+- **自动化。** `pnpm check`（`typecheck` + `test` + `build` + `smoke`）通过：**19 个测试文件、403 项**全部通过（含新增 `test/cwd.test.ts` 16 项、`test/host-cwd-apply.test.ts` 2 项，以及 `test/assembly.test.ts` 的版本 / 文档头部 / README 断言）；`lib/` 已按当前源码重建。
+- **真实隔离 DSH Web 验收（cwd 修复）。** 环境：DSH 0.4.0-rc.1，临时 `DSH_HOME` + web profile + 本地 link 插件；复制当前会话与 10 条证据 fixture；**DSH Web 进程 cwd 设为临时目录（非仓库）**；Playwright Chromium，视口 1280×720。结果：右侧栏显示「进行中 · 验收 5/8」「8 条验收 · 10 条证据」，验收状态为 `covered, covered, selfOnly, expired, unverifiable, covered, covered, covered`，证据状态为 `measured, measured, measured, measured, unverifiable, stale`（与 fixture 一致），「显示全部」可用；修复前同条件全部显示 `unverifiable` / 0 覆盖。该验证证明冷会话面板不再依赖 Host 进程 cwd；live 工具路径由 `test/host-cwd-apply.test.ts` 的集成测试覆盖（Agent Session header / 晚挂载 `sessions`）。
+- **既有验收保留。** v0.10.0 的 17 文件 / 385 项测试、`pnpm check` 与真实隔离 DSH Web UI 验收（任务条、右侧栏、悬浮摘要、聊天快照、深色主题等）保留在 0.10.0 条目；v0.10.1 未改 UI 与工具返回契约，浏览器验收结论不变。
+- **未验证 / 限制。** Safari / Firefox、真实远程 / SSH host、真实剪贴板权限差异、真实会话面板主动关闭、非 Chromium 布局保持未验证；跨远程执行主机（host）时 HEAD 仍按本地 cwd 语义，留待后续。
+
+### Known limits
+
+- **跨远程执行主机（remote host）的 HEAD 仍按本地目录语义。** 本次只修会话工作目录解析；若会话在远程主机执行，HEAD 与 `file` 校验仍按本地 cwd 处理，尚未验证，留待后续版本。
+- **所有来源都拿不到目录时仍有宿主进程 cwd 兜底。** 会话既没有 `workingDirectory` 投影、也没有 `header.cwd`，且 `workingDirectory.get`、`agents.get` 与冷观察都不可用时，解析返回 `null`，工具 / `/deck` / 面板沿用宿主进程 cwd；正常会话有记录目录时不会走到这一步。
+- **非 Git 工作区仍无法 `delivered`。** 没有已知 HEAD 时实测证据仍不可验证，只能以 `partial` / `abandoned` 收尾；这与 v0.10.0 相同。
+- **UI 既有平台限制不变**：悬浮会话面板不会由插件关闭、文件行号仅文本 / Code 预览生效、工作区外路径不做围栏等，详见 0.10.0 条目与 README / DETAIL。
+
 ## 0.10.0 — 2026-12-29
 
 **入口收敛到右侧栏唯一实时「任务卡」：任务条、悬浮面板与聊天快照改成摘要或只读快照；右侧栏新增覆盖环、证据构成图、验收/证据筛选联动与反查、按实际关闭策略判断复核阻塞的下一步引导、复制 ref 与打开文件证据。**

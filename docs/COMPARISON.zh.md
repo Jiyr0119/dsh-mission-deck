@@ -1,4 +1,4 @@
-# 任务舱 vs Tower（以及邻居们）— v0.10.0
+# 任务舱 vs Tower（以及邻居们）— v0.10.1
 
 你本机若装了 `dsh-tower`，两者只在**一个想法**上重叠——「没有证据就不算完成」——其余地方完全是两条路。一句话：**Tower 是面向 Git 任务的「控制塔」，任务舱是面向任意会话的「回执本」。**
 
@@ -25,7 +25,7 @@
 - **界面更安静，也更好查（v0.7；v0.10 收敛）。** 记账类调用（`mission_start`、`mission_evidence`、`mission_plan`、`mission_review`）在聊天里只显示一行紧凑摘要；`mission_status` 与 `mission_close` 在 v0.10 改为摘要式只读快照，不再是完整交互卡。右侧栏「任务卡」是唯一实时完整卡（2.5 秒轮询、只读）；悬浮面板只做「当前任务」摘要；输入框上方的任务条只在任务未关闭时显示，绝不自己打开标签页；三处入口都直达右侧栏。v0.10 在右侧栏加入覆盖环、证据构成图、验收 / 证据筛选联动与反查、下一步引导、显示全部、复制 ref 与打开文件证据。
 - **唯一实时卡与证据联动（v0.10）。** 右侧栏「任务卡」是唯一实时完整卡；任务条、悬浮面板与聊天快照都只是摘要或只读快照，三处入口统一直达右侧栏。覆盖用分段环、证据构成用四段条（实测 / 自述 / 已过期 / 不可验证），二者都只用 DSH token、不引图表库；验收筛选、证据筛选、证据↔验收反查、按实际关闭策略判断复核是否阻塞的下一步引导、显示全部、复制 ref 与打开文件证据都在同一张卡里完成，且全部只读。
 - **证据可核验（v0.7）。** 显式 `tip` 校验为真实提交；`file` 引用必须存在；缺指纹记为 `unverifiable`，不再默默当新鲜；`note` 仍是自述、永不算覆盖。`review: required` 需要当前证据摘要上的新鲜 `pass`，迟到的旧 reviewer 不能覆盖新裁决。
-- **计划随卡续接、覆盖关闭冻结、cwd 统一（v0.8）。** `/deck resume` 与 `mission_start({ resumeFrom })` 把归档计划恢复为 `recorded` 计划，证据仍从零开始。`mission/closed` 冻结关闭时的 covered/total，`history` 与 `/deck list` 在 HEAD 变化后不再掉覆盖（旧日志回退当前 HEAD；已关闭任务自己的验收行仍跟随 HEAD）。`/deck`、面板与工具走同一套 cwd 解析。账本暂不投影进会话日志——DSH 不允许插件追加新的事件类型，`appendPluginRecord` 只保留给 DSH 的实验包——journal 仍是唯一账本。
+- **计划随卡续接、覆盖关闭冻结、cwd 统一（v0.8）。** `/deck resume` 与 `mission_start({ resumeFrom })` 把归档计划恢复为 `recorded` 计划，证据仍从零开始。`mission/closed` 冻结关闭时的 covered/total，`history` 与 `/deck list` 在 HEAD 变化后不再掉覆盖（旧日志回退当前 HEAD；已关闭任务自己的验收行仍跟随 HEAD）。`/deck`、面板与工具走同一套 cwd 解析（v0.10.1 起优先会话投影 / header）。账本暂不投影进会话日志——DSH 不允许插件追加新的事件类型，`appendPluginRecord` 只保留给 DSH 的实验包——journal 仍是唯一账本。
 
 ## Tower 更深的地方
 

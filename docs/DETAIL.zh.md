@@ -1,4 +1,4 @@
-# 任务舱 · 设计说明（v0.10.0）
+# 任务舱 · 设计说明（v0.10.1）
 
 ## 为什么是「合同」而不是「面板」
 
@@ -25,7 +25,7 @@ model ── mission_start/plan/evidence/status/close/review/verdict ──► �
 - 同一会话允许多个任务，但**同时只有一个进行中**；历史任务在 `history`。
 - 读到坏行会跳过并计数，不会让工具调用失败。
 - `/deck` 是同一本 journal 之上的薄层：`status`、`list`、`export`、`plan`、`cards`、`help` 只读；`resume` 追加 journal（用户动作，不是工具）。计划审批不再是 `/deck` 的动作：v0.8 移除了计划门禁与 `/deck approve` / `/deck reject` 命令（breaking），需要审批用 DSH 的 plan mode（`/plan`）。所有子命令都在工具所用的同一个进程内会话锁下运行（`withLock(store.fileFor(sessionId))`）。
-- **工作目录（v0.8）**：工具用 `workingDirectory.ensure(agent)` 解析调用方 agent 的目录；`/deck` 与面板先找 live agent 并优先 `ensure`，拿不到 live agent 再回退 `workingDirectory.get(session)`。`cwdOf` 可以返回 Promise，命令、面板与团队快照路径都会 await，因此 `/deck`、面板与工具读到同一个目录。HEAD 也取自该目录（`cwdOf(...)`，只有平台拿不到会话目录时才回退 `process.cwd()`）。
+- **工作目录（v0.10.1 修复）**：每次解析都按需从 `ctx.get(...)` 读取 `workingDirectory`、`sessions`、`agents`、`sessionProjections`、`sessionQuery`；live Agent / live Session 优先读 `workingDirectory` 投影与 Session `header.cwd`，仅在无记录目录时才用 `ensure` / `get`；冷会话通过 `sessionQuery.observeSession(sessionId, { projectionMode: 'all' })` 读取投影 / header，并在 `finally` 中释放观察。`cwdOf` 可以是异步的，命令、面板与工具都会 await，因此三者读同一个目录、共享进程内锁。HEAD 也取自该目录；只有所有来源都拿不到目录时，调用方才沿用宿主进程 cwd 兜底。详见「会话工作目录解析修复（v0.10.1）」。
 - 面板走插件自己的 Typert Remote 命名空间 `jiyr0119MissionDeck`，v0.9.3 起等待的关联 Cordis 服务键是 `remote:jiyr0119MissionDeck`（DSH 0.4 的关联服务键使用 `:`；属性访问仍是 `ctx.remote.jiyr0119MissionDeck`）：`snapshot(sessionId)` 返回任务卡 JSON，`team(sessionId)` 返回只读邻居。`sessionId` 由网关按会话授权，服务不枚举会话、不接受路径。面板与 `/deck` 都把实时关闭策略传给 `snapshotOf`，所以 `canClose` 与状态标签和 `mission_close` 一致。
 - **journal 是唯一实时账本（v0.8）**：账本没有投影进会话日志——DSH 不允许插件向会话日志追加新的事件类型，`appendPluginRecord` 只保留给 DSH 的实验包；跨会话续接靠归档卡（`cards/`）。详见「已知限制」。
 - **v0.10 快照字段（additive）**：`EvidenceView.acceptance?: readonly number[]` 由 `cardFields` 从 `EvidenceRecord.acceptance` 浅拷贝投影；`parseSnapshot` 保留该字段，旧快照缺省为 `[]`。`MissionSnapshot.closePolicy?: ClosePolicy`（`{ acceptance: 'auto' | 'user', review: 'off' | 'required' }`）由 `snapshotOf(..., policy)` 写入实际生效的关闭策略（含 empty 分支），`emptySnapshot()` 带默认 `{ acceptance: 'auto', review: 'off' }`；`parseSnapshot` 保留并做白名单归一化（非 `user` → `auto`，非 `required` → `off`），旧快照缺失时为 `undefined`，`nextStepOf` 以 `snapshot.closePolicy ?? DEFAULT_CLOSE_POLICY` 回退到默认 `auto/off`。journal 事件格式、`digestOfFields`、覆盖与关闭规则未变。聊天卡、右侧栏与任务条都从同一份 snapshot 派生；右侧栏的筛选、选中与展开只是客户端视图状态，不写回 journal。
@@ -153,11 +153,27 @@ v0.10 把悬浮区块收敛为「当前任务」摘要：去掉三条折叠行�
 - **无障碍**：筛选 chip 与验收 / 证据行使用 `aria-pressed` 与 `aria-controls`；每个 `MissionPanelView` 用 `useId()` 生成自己的 `*-acceptance-list` / `*-acceptance-heading` / `*-evidence-list` / `*-evidence-heading`，背景会话或分栏多实例并存时 `aria-controls` / `aria-labelledby` 只指向本面板。紧凑 `aria-live` 状态区、操作播报区与反馈区分开，避免 2.5 秒轮询重复播报；错误与读取失败保留 `role="alert"` / 重试行；空态文案说明为何为空并给出清除 / 查看全部操作；点击定位后焦点到目标标题 / 行，清除后焦点回到对应的验收 / 证据行或筛选控件；聊天快照与悬浮摘要的下一步行使用 `role="note"`，`aria-label` 包含正文与 reason/fix（不只依赖 `title`）；颜色之外都有文字标签（mark 为 `aria-hidden` 或 `role="img"` 标签）。
 - **模块边界**：`derived.ts` 只依赖 `shared` 类型；`viz.tsx` 只依赖 React 类型与 `theme.ts`；`file-address.ts` 无依赖。三者均为纯函数 / 纯展示（`viz` 无 I/O、无定时器、无 DOM 读取），可脱离浏览器单测。`sections.tsx` 只接收 props 与回调，不碰剪贴板、DOM 或 Remote；`panel.tsx` 负责轮询、选择状态、剪贴板 / 焦点 / 滚动与调用注入的 `openFile`；`card.tsx` / `aside.tsx` 只接收快照、翻译与一个入口回调；`dock.tsx` 自己轮询并只调用 `openDeck`。
 
-## 测试与验证（v0.10）
+## 会话工作目录解析修复（v0.10.1）
 
-- **单元与组件测试**：`pnpm vitest run` 覆盖 17 个文件、385 项，全部通过。新增 `test/derived.test.ts`（43 项：`evidenceStatus` / `acceptanceReason` / `coverageOf` / `filterAcceptance` / `filterEvidence` / `evidenceListOf` / `nextStepOf`（含按 `closePolicy` 判定阻塞性复核、`waiting.reason` 三种取值）/ `reconcileSelection`）、`test/viz.test.tsx`（11 项：覆盖环几何 / 无障碍标签 / 20px 小环 / 0 验收、构成条分段 / 零计数 / 空轨道、源码仅 token 与纯展示）、`test/file-address.test.ts`（15 项：绝对路径识别、`:line` / `:line:col` 拆分、相对 / 绝对路径地址、编码、Windows 分隔符、host 参数、空 `hostId` 不追加 `?host=`、根路径双斜杠）。更新 `card`、`aside`、`dock`、`client-apply`、`panel`、`mission`、`tools` 的测试，覆盖入口收敛、快照字段投影（`acceptance` 与 `closePolicy`）、只读快照、摘要视图、筛选 / 选中 / 反查、复制 / 打开与错误提示、多实例 id 与轮询/反馈守卫。
-- **构建与检查**：`pnpm vitest run` 17 个文件、385 项通过；`pnpm check`（`typecheck` + `test` + `build` + `smoke`）在最终代码上通过，`lib/` 已重建。
-- **真实隔离 DSH Web 验收**：DSH 0.4.0-rc.1；临时 `DSH_HOME` + web profile（`base` + `web-app` + 本地 link 插件）；复制真实会话并注入临时 journal fixture（10 条证据：实测 6 / 自述 1 / 已过期 2 / 不可验证 1；覆盖 5/8）；隔离 Web 以仓库为进程 cwd，使 HEAD 可解析；Playwright HeadlessChrome 159，视口 1280×720。
+- **问题与影响**：在其他会话中完成任务时，cwd 曾被解析到 DSH 配置目录（Desktop 下为 `/Users/jonathan/.dsh/profiles/desktop`），而不是会话 workspace 的 Git 仓库。相对 `file` 证据按 profile 目录校验，`git rev-parse HEAD` 也在 profile 目录执行，于是实测证据全部标 `unverifiable`、`mission_close(delivered)` 不可达，只能记 `partial`。会话自身的 `header.cwd` 与 `workingDirectory` 投影本身是正确的。
+- **根因**：
+  1. `src/index.ts` 在 `apply()` 时一次性读取并缓存 `workingDirectory`、`sessions`、`agents`；服务晚于插件挂载时缓存为 `undefined` 且不再刷新。
+  2. `cwdOfSession` / `cwdOfAgent` 只查 live Agent 的 `workingDirectory.ensure` 与 live Session 的 `workingDirectory.get`，不读会话自身的 `workingDirectory` 投影或 `header.cwd`；冷会话（无 live Agent、`sessions.get` 拿不到）没有解析路径。
+  3. 解析失败时工具 / `/deck` / 面板回退 `process.cwd()`；在 Desktop 下即 DSH profile 目录，既不是会话仓库也查不到项目 HEAD。
+- **新模块 `src/host/cwd.ts`**：`isUsableDirectory`、`sessionDirectory`（`workingDirectory` 投影优先，回退 `header.cwd`）、`resolveAgentCwd`、`resolveSessionCwd`，以及 `CwdServices` / `SessionCwdLike` / `AgentCwdLike` / `WorkingDirectoryLike` / `AgentsLike` 类型。所有失败降级为 `null`，不抛错。
+- **解析顺序**（`src/index.ts` 通过 `cwdServices()` 每次调用惰性 `ctx.get` 五项服务，不在 `apply()` 缓存）：
+  - live Agent（工具调用携带的 Agent，或 `agents.get(sessionId)`）：其 Session 的 `workingDirectory` 投影 → `header.cwd` → 仅在两者都没有记录目录时 `workingDirectory.ensure(agent)`；
+  - live Session（`sessions.get(sessionId)`）：投影 → `header.cwd` → 仅当会话完全没有记录目录时 `workingDirectory.get(session)`（部署默认）；
+  - 冷会话：`sessionQuery.observeSession(sessionId, { projectionMode: 'all' })` → 投影 `values.workingDirectory` → `observation.header.cwd`；观察租约始终在 `finally` 中 `disposeObservation` 释放（包括抛错时）；
+  - 全部来源都返回 `null` 时，调用方保留既有的宿主进程 cwd 兜底（仅会话没有任何可用目录来源时才会走到）。会话记录了项目目录时，HEAD 与 `file` 校验都不再经过宿主 cwd。
+- **类型与接线**：`SessionQueryLike.observeSession`（`src/host/adapters.ts`）补充 `projectionMode?: 'all' | 'none'` 与 `header?: { cwd?: unknown }`；`src/index.ts` 的 `cwdOfSession` / `cwdOfAgent` 改为调用 `resolveSessionCwd` / `resolveAgentCwd`。DSH 平台、mission journal、schema 与客户端均未改。
+- **限制**：跨远程执行主机（host）时 HEAD 仍按本地 cwd 语义，尚未验证，留待后续。
+
+## 测试与验证（v0.10 / v0.10.1）
+
+- **单元与组件测试**：`pnpm vitest run` 覆盖 19 个文件、403 项（v0.10.0 时为 17 个文件、385 项），全部通过。v0.10.1 新增 `test/cwd.test.ts`（16 项：`isUsableDirectory`、投影优先 header、无服务时仅 Agent Session header、仅无记录目录才用 `workingDirectory.get`、`agents.get` 回退、冷观察投影 / header 与 `disposeObservation`、异常降级并释放观察）与 `test/host-cwd-apply.test.ts`（2 项集成：`apply()` 之后才挂载 `sessions` 仍能按会话目录校验 `file` 证据；完全没有 cwd 服务时用 Agent Session header 解析）。v0.10.0 新增 `test/derived.test.ts`（43 项：`evidenceStatus` / `acceptanceReason` / `coverageOf` / `filterAcceptance` / `filterEvidence` / `evidenceListOf` / `nextStepOf`（含按 `closePolicy` 判定阻塞性复核、`waiting.reason` 三种取值）/ `reconcileSelection`）、`test/viz.test.tsx`（11 项：覆盖环几何 / 无障碍标签 / 20px 小环 / 0 验收、构成条分段 / 零计数 / 空轨道、源码仅 token 与纯展示）、`test/file-address.test.ts`（15 项：绝对路径识别、`:line` / `:line:col` 拆分、相对 / 绝对路径地址、编码、Windows 分隔符、host 参数、空 `hostId` 不追加 `?host=`、根路径双斜杠）；更新 `card`、`aside`、`dock`、`client-apply`、`panel`、`mission`、`tools` 的测试，覆盖入口收敛、快照字段投影（`acceptance` 与 `closePolicy`）、只读快照、摘要视图、筛选 / 选中 / 反查、复制 / 打开与错误提示、多实例 id 与轮询/反馈守卫。
+- **构建与检查**：`pnpm check`（`typecheck` + `test` + `build` + `smoke`）在最终代码上通过：19 个测试文件、403 项全部通过；`lib/` 已按当前源码重建。
+- **真实隔离 DSH Web 验收（v0.10.0 UI）**：DSH 0.4.0-rc.1；临时 `DSH_HOME` + web profile（`base` + `web-app` + 本地 link 插件）；复制真实会话并注入临时 journal fixture（10 条证据：实测 6 / 自述 1 / 已过期 2 / 不可验证 1；覆盖 5/8）；隔离 Web 以仓库为进程 cwd，使 HEAD 可解析；Playwright HeadlessChrome 159，视口 1280×720。
   - 任务条「查看任务卡」打开右侧栏「任务卡」标签并出现完整卡，重开后仍工作。
   - 右侧栏：5/8、10 条证据、`显示 6 / 10 条`；下一步列 #3 自述 / #4 已过期 / #5 不可验证并可定位；点 #3 → 证据仅 1 条（`e-fx3`，自述）、焦点在证据标题；点 #4 → 2 条已过期；#4 + 证据筛选「实测」→ 0 行、计数 0/10、选中保留、空态可清除；「已过期」2 条；「不可验证」1 条；清除回 6/10；「显示全部」→ 10 行、`10 / 10` 与「收起」；点 `e-fx2` → 验收 #1、#2 出现「e-fx2 指向」高亮；复制 `e-fx4` 出现 toast「已复制 e-fx4 的 ref：pnpm test -- legacy-overflow」；打开 file 证据 `e-fx2` → 右侧栏新增并选中 `panel.tsx` 标签、文件预览定位到第 418 行（截图确认）。
   - 悬浮「会话面板」：显示「当前任务」摘要（进行中、5/8、目标、3 条待补、下一步、打开任务卡），无折叠行 / 刷新；点「打开任务卡」选中右侧栏「任务卡」标签（宿主会话面板本身无法被插件主动关闭，保持打开——平台限制）。
@@ -165,18 +181,20 @@ v0.10 把悬浮区块收敛为「当前任务」摘要：去掉三条折叠行�
   - 深色：Playwright `emulateMedia({ colorScheme: 'dark' })` 触发 DSH system theme，右侧栏深浅 token 正常、内容可读（无截图存库，人工查看）。
   - 聊天快照卡：真实会话里可挂载快照卡标记（旧轮次因被宿主判为中断而 hidden）；通过其隐藏卡按钮点击验证「打开当前任务卡」可选中右侧栏「任务卡」标签；可见态渲染由组件测试保证。
 - 控制台：仅复制会话 fixture 的 `/api/changes.summary` 404（已知 fixture 问题），无插件脚本错误；启动期 slot 未声明 warning 随后消失。
-- **未验证**：Safari / Firefox、真实远程 / SSH host、真实剪贴板权限差异、真实会话面板主动关闭、细粒度对比度自动审计、非 Chromium 布局。
+- **v0.10.1 cwd 修复验收**：同一隔离方式（DSH 0.4.0-rc.1，临时 `DSH_HOME` + web profile + 本地 link 插件；复制当前会话与 10 条证据 fixture），但 **DSH Web 进程 cwd 设为临时目录（非仓库）**；Playwright Chromium，视口 1280×720。右侧栏显示「进行中 · 验收 5/8」「8 条验收 · 10 条证据」；验收状态为 `covered, covered, selfOnly, expired, unverifiable, covered, covered, covered`，证据状态为 `measured, measured, measured, measured, unverifiable, stale`（与 fixture 一致），「显示全部」可用；修复前同条件全部 `unverifiable` / 0 覆盖。该验证证明冷会话面板不再依赖 Host 进程 cwd；live 工具路径由 `test/host-cwd-apply.test.ts` 的集成测试覆盖。
+- **未验证**：Safari / Firefox、真实远程 / SSH host（含跨执行主机的 HEAD 语义）、真实剪贴板权限差异、真实会话面板主动关闭、细粒度对比度自动审计、非 Chromium 布局。
 - 独立复核后的修正（`closePolicy` 与下一步规则、轮询合并、多实例 id、反馈隔离、空 `hostId`、`role="note"` 等）不改变上述浏览器验收结论。
+- v0.10.1 未改 UI 与工具返回契约，浏览器 UI 验收结论不变。
 
-## 适配 DSH 0.4.0-rc.1（v0.9.3；v0.10 保持）
+## 适配 DSH 0.4.0-rc.1（v0.9.3；v0.10 / v0.10.1 保持）
 
-- **平台元数据（v0.10 未变）**：`package.json` 版本为 `0.10.0`；`engines.dsh` 为 `>=0.4.0-rc.1 <0.5.0-0`；`@deepseek-ai/cordis` 的 peer 与 dev 范围为 `~4.3.0`；平台 devDependency `@deepseek-ai/dsh-typert-protocol` 为 `0.4.0-rc.1`；锁文件与兼容矩阵 pinned leg（`0.4.0-rc.1`）同步（v0.9.3 从 0.3 线迁到 0.4.0-rc.1，v0.10.0 保持不变）。`@deepseek-ai/schemastery` 保持 `^3.19.0`，该范围已覆盖 DSH 0.4.0-rc.1 自带的 3.21.0；0.4 升级指南未要求变更，本插件只把它用于 `Config` schema。
+- **平台元数据（v0.10 / v0.10.1 未变）**：`package.json` 版本为 `0.10.1`；`engines.dsh` 为 `>=0.4.0-rc.1 <0.5.0-0`；`@deepseek-ai/cordis` 的 peer 与 dev 范围为 `~4.3.0`；平台 devDependency `@deepseek-ai/dsh-typert-protocol` 为 `0.4.0-rc.1`；锁文件与兼容矩阵 pinned leg（`0.4.0-rc.1`）同步（v0.9.3 从 0.3 线迁到 0.4.0-rc.1，v0.10.0 与 v0.10.1 保持不变）。`@deepseek-ai/schemastery` 保持 `^3.19.0`，该范围已覆盖 DSH 0.4.0-rc.1 自带的 3.21.0；0.4 升级指南未要求变更，本插件只把它用于 `Config` schema。
 - **Remote 关联服务键**：DSH 0.4 用 `:` 而非 `.` 解析关联 Cordis 服务键。客户端与 `remote` 一并等待 `remote:jiyr0119MissionDeck`，属性访问仍是 `ctx.remote.jiyr0119MissionDeck`；0.4 运行时仍会规范化旧的点号键，但本插件不再使用它。Host 侧 `TypertRemoteService`、两个 `@Remote` 方法与 `$mount` 贡献均未变。client apply 测试的 harness 只提供冒号键，改回点号键会使接线测试失败。
 - **0.4 其余破坏面核对**：其余 0.4 指南条目均不适用——本插件不使用 `Workspace.path`、`workspace/follow`、`workspaceFiles`、`workspace.rename`、`workspace/session-stop`、`timer`/`ctx.timer`、`ctx.on(..., true)`、`agentLoop.create`、`agentCarrier`、`parentAgentOptionsForDelegation`、`jobs`/`detached`、`forge`、`sessionSearch`、`newFilePreview` 或会话滚动标记。复核子 agent 仍通过 `subagents.startActivation({ provider, label, parent, delivery: 'parent', signal, prompt })` 启动；`userQuestions.ask`、`sessionQuery.observeSession`、`sessionProjections.getProjections`、`tokenMeter.contextPressure`、`subagents.listDescendants`、`tools.register`、`commands.register`、`systemPrompt.section` 与 `workingDirectory.ensure/get` 的读取形状在 0.4.0-rc.1 中未变。任务区块仍注册在 `conversation.session.panel.section` 的 id `mission-deck`，没有使用保留 id `environment`，也没有注册到 `conversation.session.panel.environment.row`；`openMissionAside` 与浮动行依赖的 `data-session-panel-toggle`、`data-session-panel-section`、`data-section-collapsed`、`data-section-collapse`、`data-session-panel-row`、`data-row-part` 标记仍由 0.4.0-rc.1 发出。
 - **输入条宽度保留**：`--dsh-composer-card-max-width` 只由注册在 `conversation.input.dock` 的任务条读取；DSH 0.4 只在 Chat 正文的消息列内重置宽度变量，指南明确输入区及其停靠区不受影响。聊天卡（`tool.call.toolview`）不读取这两个内容宽度变量。
-- **验证（v0.9.3）**：`pnpm install`（npm 镜像）、`pnpm typecheck`、`pnpm test`（14 个文件、211 项）、`pnpm build`、`pnpm smoke`、`node scripts/compat.mjs --dsh 0.4.0-rc.1 --dry-run` 与 `git diff --check`；并对照 0.4.0-rc.1 发布包检查本插件用到的 Remote/Gateway、Session panel、sidebar-right、tool view、tools、commands、systemPrompt、subagent、userQuestions、sessionQuery、sessionProjections、tokenMeter 与 workingDirectory 契约。v0.10.0 的平台元数据与 0.4 适配保持不变；测试与真实浏览器验证见「测试与验证（v0.10）」。
+- **验证（v0.9.3）**：`pnpm install`（npm 镜像）、`pnpm typecheck`、`pnpm test`（14 个文件、211 项）、`pnpm build`、`pnpm smoke`、`node scripts/compat.mjs --dsh 0.4.0-rc.1 --dry-run` 与 `git diff --check`；并对照 0.4.0-rc.1 发布包检查本插件用到的 Remote/Gateway、Session panel、sidebar-right、tool view、tools、commands、systemPrompt、subagent、userQuestions、sessionQuery、sessionProjections、tokenMeter 与 workingDirectory 契约。v0.10.0 / v0.10.1 的平台元数据与 0.4 适配保持不变；测试与真实浏览器验证见「测试与验证（v0.10 / v0.10.1）」。
 
-## 兼容矩阵与 `scripts/compat.mjs`（v0.7；v0.8.1 与 v0.9.3 对齐 pinned 版本；v0.10 未变）
+## 兼容矩阵与 `scripts/compat.mjs`（v0.7；v0.8.1 与 v0.9.3 对齐 pinned 版本；v0.10 / v0.10.1 未变）
 
 兼容矩阵接口未变。v0.8.1 把 pinned DSH 版本从 `0.3.0-rc.4` 对齐到 `0.3.0-rc.5`；v0.9.3 再对齐到 `0.4.0-rc.1`（`package.json` 的 `@deepseek-ai/dsh-typert-protocol` 与 workflow 的 pinned leg 同步），`scripts/compat.mjs` 接口不变。
 
@@ -205,13 +223,13 @@ v0.10 把悬浮区块收敛为「当前任务」摘要：去掉三条折叠行�
 - 续接搬「目标 + 验收标准 + 归档计划（记为 `recorded`）」，证据、复核、历史重新开始；归档按任务 id 寻址，不按关键词搜索。
 - 归档保留最近 100 张卡的索引行，Markdown 文件不自动清理。
 - 团队快照只是展示，不参与「已交付」判定；swarm 成员的 running/waiting 来自 board 自身记录的 `state`，不是实时 activity；子智能体的 `running/inactive` 只表示当前是否驻留子会话，不代表任务是否完成。上下文预算优先 `contextTimeline`，缺省时用 `contextPressure` 投影或 `tokenMeter.contextPressure`；冷会话通过 `sessionQuery.observeSession` 读取，服务缺失时隐藏上下文卡。Tower 评审只读最近一条（按 round 最大），不展示发行/合并动作。
-- 覆盖需要已知 HEAD：非 Git 工作目录（或平台拿不到会话目录、回退到的宿主 cwd 也不是 Git 仓库）里实测证据不可验证，`delivered` 不可达；请用 `partial` / `abandoned`。模型可以省略 `tip`，但 Git 仓库里会自动绑定 HEAD，仓库外则不可验证——省略不再能绕过覆盖。
+- 覆盖需要已知 HEAD：非 Git 工作目录（或所有来源都拿不到会话目录、宿主 cwd 兜底也不是 Git 仓库）里实测证据不可验证，`delivered` 不可达；请用 `partial` / `abandoned`。v0.10.1 起只要会话在 `workingDirectory` 投影 / `header.cwd` 记录了项目目录，就按该目录判定 HEAD，不再经过宿主 cwd。模型可以省略 `tip`，但 Git 仓库里会自动绑定 HEAD，仓库外则不可验证——省略不再能绕过覆盖。
 - 显式 `tip` 只在 git 能回答的地方校验：Git 仓库里非提交 → `TIP_NOT_COMMIT`；仓库外按原样保存，但不可验证。校验走 `git rev-parse --verify <tip>^{commit}`，所以分支、tag 等 commit-ish 也会被接受并归一化为完整 sha。
 - 人类接受是配置项（`acceptance: user`，默认 `auto`）；开启后非交互会话里 `delivered` 会因 `ACCEPTANCE_UNAVAILABLE` 失败，此时应改用 `partial` / `abandoned`。`review: required` 而没有 reviewer 通道时，`mission_review` 报 `REVIEW_UNAVAILABLE`。计划审批不是任务舱的配置项：要用 DSH plan mode（`/plan`）；任务舱不读取 plan-mode 状态，所以卡上的计划不等于用户批准。旧计划状态（`pending` / `approved` / `rejected`）只作历史展示，不决定任何事。
 - `/deck` 文本输出目前是中文；聊天卡、右侧栏与悬浮摘要支持中英文。
 - 工具不强制模型调用；常驻提示是唯一压力，任务不存在时不会有任务条 / 右侧栏 / 悬浮摘要 / 卡片凭空出现。
 - **证据展示（v0.10）**：右侧栏证据列表默认只显示最新 6 条匹配记录；点「显示全部」显示全部匹配项，选中验收或启用状态筛选时自动展开全部匹配项；证据总数始终是快照里的全量记录数。聊天快照不渲染任何证据行，只显示证据构成条与四项计数；悬浮摘要只显示覆盖环与比例；完整记录仍在 journal 与 `/deck status`。
-- `/deck` 文本输出与 `mission_status` 的 HEAD 取自会话工作目录，只有平台拿不到会话目录时才回退宿主 cwd。
+- `/deck` 文本输出与 `mission_status` 的 HEAD 取自会话工作目录（v0.10.1 起优先 `workingDirectory` 投影 / Session `header.cwd` 与冷会话观察）；只有所有来源都拿不到目录时，调用方才沿用宿主进程 cwd 兜底。
 - **覆盖冻结只作用于历史与 `/deck list`，不作用于被选中的已关闭主卡**：v0.8 起 `history` 行、`/deck list` 与归档卡保留关闭时的 covered/total；但已关闭任务自己的卡（`/deck status`、`/deck export`、面板、`mission_status`）仍按当前 HEAD 重新判断 `stale` / `不可验证` 验收行，因此 HEAD 变化后两者可能不同。旧日志没有冻结字段时，历史/list 也回退到当前 HEAD。
 - **账本投影暂缓（v0.8）**：账本没有投影进会话日志——DSH 不允许插件向会话日志追加新的事件类型，`appendPluginRecord` 只保留给 DSH 的实验包。journal 仍是唯一实时账本，跨会话续接靠归档卡；journal 丢失即丢实时任务卡历史（已归档到 `cards/` 的副本仍在）。是否重做留给后续版本，视真实使用数据决定。
 - **悬浮面板不会被插件关闭**：v0.10 起「打开任务卡」只选中右侧栏「任务卡」标签；会话面板的可见性状态私有于 `dsh-client-ui-session-panel`，没有公开的关闭接口，因此面板会保持打开（平台限制）。旧的 DOM 回退路径 `openMissionAside` 仍使用 `data-session-panel-toggle` / `data-session-panel-section` / `data-section-collapse`；标记不存在或改名时只影响这一回退路径。面板可见性的 `localStorage` 偏好（`dsh.sessionPanel.pinned`）归 DSH 所有，任务舱不读写它。
@@ -220,9 +238,9 @@ v0.10 把悬浮区块收敛为「当前任务」摘要：去掉三条折叠行�
 - **打开文件与复制有环境前提**：打开需要 session id、可解析的会话工作目录（优先 `workingDirectoryHost` 投影，其次 `executionWorkingDirectory()`，再次 `sessions.list` 行）与右侧栏 `openResource`；缺任一项或调用抛错都会返回 `{ ok: false, error }` 并显示 `ev.openFailed`。`sessions` 按需读取、不加入 `inject`，缺少它时插件仍加载，只是文件打开失败。复制优先异步剪贴板，失败降级 `execCommand('copy')`，再失败提示手动选择；真实剪贴板权限差异尚未验证。
 - **聊天快照是历史快照**：`MissionCardView` 不轮询，也不参与右侧栏的筛选 / 选中；实时状态以右侧栏为准。
 - **旧快照缺 `closePolicy`**：`nextStepOf` 按默认 `auto/off` 解释；若原配置为 `review: required`，旧快照中的复核不会被判定为阻塞（可能落入等待交付确认）。当前宿主的新快照始终携带该字段。
-- **验证范围（v0.10）**：真实浏览器验收基于 DSH 0.4.0-rc.1 + Playwright HeadlessChrome 159、1280×720；Safari / Firefox、真实远程 / SSH host、真实剪贴板权限差异、会话面板主动关闭、细粒度对比度自动审计与非 Chromium 布局尚未验证。深色主题经 `emulateMedia({ colorScheme: 'dark' })` 人工查看，无自动对比度审计。
-- cwd 解析在 v0.8 已统一：工具用 `workingDirectory.ensure(agent)`；`/deck` 与面板有 live agent 时优先 `ensure`，拿不到 live agent 再回退 `get(session)`；异步解析在命令、面板与团队快照路径都会 await。当这些路径都拿不到目录（或 `ensure` 失败且会话查询落空）时，读取路径回退宿主 cwd——会话目录在运行中消失仍属于两者可能不一致的罕见边界。
-- 平台解析会话目录时的 `ensure` 可能修复缺失目录（平台副作用）；插件自身不写工作区，只写 journal / 归档 / reviewer 映射。
+- **验证范围（v0.10 / v0.10.1）**：v0.10.0 的 UI 浏览器验收基于 DSH 0.4.0-rc.1 + Playwright HeadlessChrome 159、1280×720；v0.10.1 的 cwd 修复验收在 Playwright Chromium 1280×720 下以临时非仓库目录作为 Web 进程 cwd 得到 5/8 覆盖与 `measured` 证据。Safari / Firefox、真实远程 / SSH host（含跨执行主机的 HEAD 语义）、真实剪贴板权限差异、会话面板主动关闭、细粒度对比度自动审计与非 Chromium 布局尚未验证。深色主题经 `emulateMedia({ colorScheme: 'dark' })` 人工查看，无自动对比度审计。
+- cwd 解析在 v0.10.1 重做（见「会话工作目录解析修复（v0.10.1）」）：每次解析惰性读取五项服务，live Agent / Session 优先 `workingDirectory` 投影与 `header.cwd`，仅无记录目录时用 `ensure` / `get`，冷会话经 `sessionQuery.observeSession` 读取投影 / header 并释放观察。所有来源都为 `null` 时，调用方仍沿用宿主进程 cwd 兜底（正常有记录目录的会话不会走到）；**跨远程执行主机（host）时 HEAD 仍按本地 cwd 语义，尚未验证，留待后续**。
+- 平台解析会话目录时的 `ensure` 可能修复缺失目录（平台副作用；v0.10.1 起只在会话没有投影 / header 记录目录时才会调用）；插件自身不写工作区，只写 journal / 归档 / reviewer 映射。
 
 ---
 

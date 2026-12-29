@@ -28,7 +28,11 @@ export interface SubagentsLike {
 export interface SessionQueryLike {
     observeSession?(sessionId: string, options?: {
         readonly signal?: AbortSignal;
+        readonly projectionMode?: 'all' | 'none';
     }): Promise<{
+        readonly header?: {
+            readonly cwd?: unknown;
+        };
         readonly projections?: {
             readonly values?: Record<string, unknown>;
         };

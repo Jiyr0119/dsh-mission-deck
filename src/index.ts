@@ -33,6 +33,7 @@ import {
   type SubagentsLike,
   type TokenMeterLike,
 } from './host/adapters'
+import { resolveAgentCwd, resolveSessionCwd, type CwdServices } from './host/cwd'
 
 /**
  * Standing instruction that makes the ledger self-enforcing.
@@ -184,20 +185,17 @@ export default {
     const store = new MissionStore(configured === '' ? defaultJournalDir() : configured)
     const closePolicy = closePolicyOf(config)
 
-    // A session works in its own directory, not the Host process's: read it through
-    // the platform's workingDirectory service. `ensure` validates and repairs the
-    // directory for a live Agent; `get` answers for a live Session the panel names.
-    // `agents` maps a session id to its live Agent so `ensure` can be tried first.
-    const workingDirectory = ctx.get('workingDirectory') as unknown as {
-      ensure?(agent: unknown, signal?: AbortSignal): Promise<string>
-      get?(session: unknown): string
-    } | undefined
-    const sessions = ctx.get('sessions') as unknown as {
-      get?(id: string): unknown
-    } | undefined
-    const agents = ctx.get('agents') as unknown as {
-      get?(id: string): unknown
-    } | undefined
+    // Cwd services are read lazily at every call. `workingDirectory`, `sessions` and
+    // `agents` may mount after this plugin's apply(); caching them here left sessions
+    // unresolved and silently fell back to the Host process cwd (the DSH profile dir
+    // in Desktop), so measured evidence could never bind to the project's HEAD.
+    const cwdServices = (): CwdServices => ({
+      workingDirectory: ctx.get('workingDirectory') as CwdServices['workingDirectory'],
+      sessions: ctx.get('sessions') as SessionsLike | undefined,
+      agents: ctx.get('agents') as CwdServices['agents'],
+      sessionProjections: ctx.get('sessionProjections') as ProjectionsLike | undefined,
+      sessionQuery: ctx.get('sessionQuery') as SessionQueryLike | undefined,
+    })
     // Resolve these lazily on every read: sessionProjections/tokenMeter/subagents may
     // mount after this plugin, and the panel polls long after apply() has returned.
     const contextOf = async (sessionId: string, signal?: AbortSignal) => {
@@ -235,52 +233,10 @@ export default {
         signal?.removeEventListener('abort', abort)
       }
     }
-    const isDir = (value: unknown): value is string => typeof value === 'string' && value.trim() !== ''
-    /** Validate/repair a live Agent's directory; null when `ensure` is unavailable or fails. */
-    const ensureAgent = async (agent: unknown): Promise<string | null> => {
-      if (agent === undefined || agent === null || workingDirectory?.ensure === undefined) return null
-      try {
-        const dir = await workingDirectory.ensure(agent)
-        return isDir(dir) ? dir : null
-      } catch {
-        return null
-      }
-    }
-    /**
-     * Async session directory: first resolve the live Agent through `agents.get` and
-     * `workingDirectory.ensure`; then fall back to `sessions.get` + `workingDirectory.get`.
-     * Returns null when neither path knows the session (never `process.cwd()`).
-     */
-    const cwdOfSession = async (sessionId: string): Promise<string | null> => {
-      if (agents?.get !== undefined) {
-        try {
-          const ensured = await ensureAgent(await agents.get(sessionId))
-          if (ensured !== null) return ensured
-        } catch {
-          /* fall through to the session lookup */
-        }
-      }
-      if (workingDirectory?.get === undefined || sessions?.get === undefined) return null
-      try {
-        const session = sessions.get(sessionId)
-        if (session === undefined || session === null) return null
-        const dir = workingDirectory.get(session)
-        return isDir(dir) ? dir : null
-      } catch {
-        return null
-      }
-    }
-    /**
-     * Directory of a live Agent carried by a tool call: prefer `ensure`, then fall back
-     * to the async session lookup by the agent's id; null when neither is available.
-     */
-    const cwdOfAgent = async (agent: unknown): Promise<string | null> => {
-      if (agent === undefined || agent === null) return null
-      const ensured = await ensureAgent(agent)
-      if (ensured !== null) return ensured
-      const id = (agent as { id?: unknown }).id
-      return isDir(id) ? cwdOfSession(id) : null
-    }
+    /** Async session directory, resolved from the Session itself or a cold observation. */
+    const cwdOfSession = async (sessionId: string): Promise<string | null> => resolveSessionCwd(sessionId, cwdServices())
+    /** Directory of the live Agent carried by one tool call. */
+    const cwdOfAgent = async (agent: unknown): Promise<string | null> => resolveAgentCwd(agent, cwdServices())
 
     // The panel channel: one unary method authorized by the gateway against the
     // sessionId parameter. A duplicate mount (second copy of this bundle) throws on

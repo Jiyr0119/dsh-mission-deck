@@ -179,7 +179,8 @@ export interface SubagentsLike {
 
 /** The bit of `ctx.sessionQuery` used to read projections of a cold session. */
 export interface SessionQueryLike {
-  observeSession?(sessionId: string, options?: { readonly signal?: AbortSignal }): Promise<{
+  observeSession?(sessionId: string, options?: { readonly signal?: AbortSignal, readonly projectionMode?: 'all' | 'none' }): Promise<{
+    readonly header?: { readonly cwd?: unknown }
     readonly projections?: { readonly values?: Record<string, unknown> }
   }>
 }
