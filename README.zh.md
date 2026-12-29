@@ -13,6 +13,8 @@
   ⭐ 顺手留颗 Star，作者能高兴一整天 &nbsp;·&nbsp; <a href="https://github.com/Jiyr0119/dsh-mission-deck">行，给你一颗 Star</a>
 </p>
 
+> 当前版本 **v0.10.0**（2026-12-29）：右侧栏「任务卡」是唯一实时完整卡，任务条、悬浮摘要与聊天快照都只是摘要或只读快照；详见 [CHANGELOG.md](./CHANGELOG.md#0100--2026-12-29)。
+
 > 会话语义级任务卡：开任务时冻结验收标准，每交一次活记一条证据，实测证据在 Git 仓库自动绑定 HEAD、没有可验证指纹就标不可验证，HEAD 变了自动标 stale，关闭时校验覆盖。
 
 DSH 里最贵的一句话是「做完了」。任务舱不替你判断，它只做四件事：
@@ -20,7 +22,7 @@ DSH 里最贵的一句话是「做完了」。任务舱不替你判断，它只�
 1. **冻结**：开任务时把目标（引用你的原话）和验收标准写下来，之后谁都改不了；
 2. **记账**：每交付一次记一条证据，实测（test / file / commit / review）与自述（note）分开显示；Git 仓库里没传 `tip` 的实测证据自动绑定当前 HEAD，没有可验证指纹（或 HEAD 未知）的记为**不可验证**、永远不算覆盖；指纹对不上当前 HEAD 就标 `stale`；
 3. **校验关闭**：`mission_close` 只有在每条验收都被新鲜实测证据覆盖、且配置的关闭策略都通过（`review: required` 需新鲜 `pass`；`acceptance: user` 需用户确认）时才肯记「已交付」，否则只能 `partial` / `abandoned` 并写原因；计划只是记录，永远不拦关闭；卡片上的 `canClose` 与这些检查一致；
-4. **回读**：`/deck status`、`/deck export` 或右侧栏「任务」面板从日志重放任务卡，会话断了也不丢；已关闭的任务进入 `history`。
+4. **回读**：`/deck status`、`/deck export` 或右侧栏「任务卡」从日志重放任务卡，会话断了也不丢；已关闭的任务进入 `history`。
 
 ## 安装
 
@@ -36,8 +38,8 @@ dsh plugin --profile desktop add @jiyr0119/dsh-mission-deck
 |---|---|
 | `mission_start(goal, acceptance[], resumeFrom?)` | 开任务，冻结 1–12 条验收标准。参数 schema 用 `oneOf` 暴露 `goal` + `acceptance` 或 `resumeFrom`（任务 id 或 `last`）两种入口，只接受二者之一，`resumeFrom` 单独传。续接时目标、验收标准与归档计划一并恢复（计划记为 `recorded`），证据仍从零开始。 |
 | `mission_plan(steps, basis)` | 提交计划（1–12 步 + 必须引用目标原话的 `basis`）并记在任务卡上；只记录、不拦 `mission_evidence` 或 `delivered` 关闭，也不影响 `canClose`；新计划替换旧计划。需要用户批准计划时用 DSH 自带的 plan mode（`/plan`）。 |
-| `mission_evidence(kind, ref, tip?, note?, acceptance?)` | 记一条证据；`note` 只算自述。Git 仓库里没传 `tip` 的实测证据自动绑定会话当前 HEAD；没有可验证指纹（或 HEAD 未知）的记为 `unverifiable`，不算覆盖。`file` 的引用必须是真实存在的普通文件（按会话工作目录解析，否则 `FILE_NOT_FOUND`）。显式 `tip` 会校验为仓库里的真实提交（否则 `TIP_NOT_COMMIT`）；HEAD 走过它之后该行标 `stale`。 |
-| `mission_status()` | 读回任务卡（JSON，聊天里渲染完整卡片）。 |
+| `mission_evidence(kind, ref, tip?, note?, acceptance?)` | 记一条证据；`note` 只算自述。Git 仓库里没传 `tip` 的实测证据自动绑定会话当前 HEAD；没有可验证指纹（或 HEAD 未知）的记为 `unverifiable`，不算覆盖。`file` 的引用必须是真实存在的普通文件（按会话工作目录解析，否则 `FILE_NOT_FOUND`）。显式 `tip` 会校验为仓库里的真实提交（否则 `TIP_NOT_COMMIT`）；HEAD 走过它之后该行标 `stale`。可在 `acceptance` 传入 1-based 验收 id 数组来声明覆盖关系；快照会通过 `evidence[].acceptance` 带出，右侧栏的验收筛选、证据反查与关联计数据此工作（旧快照缺字段按 `[]` 解析）。 |
+| `mission_status()` | 读回任务卡（JSON）；聊天里渲染摘要式只读快照，完整交互在右侧栏「任务卡」。 |
 | `mission_close(outcome, summary?)` | 关闭任务；`delivered` 需全部验收被新鲜实测证据覆盖且通过关闭策略（`review: required` 需新鲜 `pass`；`acceptance: user` 需用户确认），否则报错让你改用 `partial` / `abandoned` 并写 `summary`。关闭时 `mission/closed` 冻结当时的 covered/total 供 `history` 与 `/deck list` 使用，归档行记录同样的数字与计划。 |
 | `mission_review()` | 通过 `subagents.startActivation` 拉起一个只读复核子 agent，附固定简报（目标、验收、证据，只能调 `mission_verdict`）；记录 `review-requested` 与证据摘要。要求全部验收先被覆盖。 |
 | `mission_verdict(verdict, basis, reason?, fix?)` | 仅复核会话可调：`pass` 或 `object`；`basis` 必须逐字引用目标原话，`object` 时必须给 `reason` + `fix`。绑定当前复核请求指定的 reviewer 会话；被新一轮复核取代的旧 reviewer 会被拒绝（`NO_REVIEW_REQUEST`）。 |
@@ -50,14 +52,30 @@ dsh plugin --profile desktop add @jiyr0119/dsh-mission-deck
 
 ## 界面
 
-- **聊天内卡片**：验收逐条 `✓ / ! / ~ / ? / ○`（已覆盖 / 证据已过期 / 自述 / 不可验证 / 无证据），显示证据类型、指纹、结果、计划（含编号步骤与依据）、复核、接受与历史状态，stale 与不可验证行用琥珀色标记；`mission_status` 与 `mission_close` 显示**完整卡**；高频工具 `mission_start`、`mission_evidence`、`mission_plan`、`mission_review` 只显示**一行紧凑摘要**（状态、目标、覆盖数、证据数；有不可验证证据时追加琥珀色的不可验证条数）——完整明细随时用 `mission_status` 或面板查看。
-- **右侧栏「任务」面板**（v0.2；v0.9 重排）：跟着当前会话走，2.5 秒轮询 Host 任务日志，只读；读取失败保留上一张卡并显示重试行。v0.9 起不再直接嵌入聊天气泡，而是由概览（完整目标 + 状态 + 分段覆盖进度）、验收、计划、证据、团队与上下文逐张卡片组成；侧栏使用 DSH 当前语义 token，明暗主题保持同一套层次。
-- **会话悬浮面板里的任务卡**（v0.9.1，v0.9.2 重排，`conversation.session.panel.section`，id `mission-deck`）：在「会话面板」里排在「环境」、dsh-context「上下文」、子智能体/后台任务之后，最后显示。使用与官方面板行一致的 13px 主行、12px 正文和 11px 元信息；概览后是三条默认折叠的原生行「验收 / 计划 / 证据」，点击展开、再点折叠，底部有「刷新」和「在右侧栏打开」。区块只显示任务自身，不重复团队数据、标题栏与 Star；没有任务时不渲染，不占空区块。任务卡是只读账本：写验收/证据仍由模型工具完成，UI 只提供查看交互。
-- **输入框上方的任务条**（v0.6.3，`conversation.input.dock`，与服务控制台同一位置）：对话里有**未关闭**任务时才出现（状态点 + 状态 + 目标 + `验收 x/y` + 微型分段条 + 「打开任务卡 ↗」；待确认交付的任务仍显示），任务关闭后在下一次 3 秒轮询时消失。v0.9 把任务条改成更轻的单行状态轨，v0.9.1 使用 DSH composer 宽度变量，与 Service Console 同宽并居中对齐。点击「打开任务卡」优先打开并定位会话悬浮面板里的任务区块（折叠时展开、长区块滚到顶部），只有会话面板不可用时才回退到右侧栏「任务」标签页。
+四个界面各司其职；右侧栏「任务卡」是唯一实时完整卡，任务条、悬浮摘要与聊天快照都是摘要或只读快照，且三个入口（任务条「查看任务卡」、悬浮「打开任务卡」、聊天快照「打开当前任务卡」）都直达右侧栏。
+
+- **右侧栏「任务卡」**（`sidebar.right.pane.tab`，标签与面板标题「任务卡」；唯一实时完整卡）：跟着当前会话走，2.5 秒轮询 Host 任务日志，只读；读取失败保留上一张卡并显示重试行；同一会话的轮询会合并进行中的读取（上一次未返回时跳过本次 tick，避免慢读取被反复作废），文档隐藏或滚动容器不可见（如未选中的 keep-mounted 右栏标签）时跳过轮询。标题栏显示「实时 · 自动刷新」/「已关闭 · 计数冻结」与刷新按钮。内容依次为：
+  - **概览**：64px 分段覆盖环（`CoverageRing`，已覆盖绿色 / 需关注琥珀 / 无证据灰色）、状态 chip、最多四行目标、覆盖图例与短计数、复核 / 接受 / 续接标记，以及 `NextStepBlock` 下一步引导；
+  - **验收**：全部 / 未覆盖 / 已覆盖筛选（带计数、`aria-pressed`）；每行是按钮（`aria-pressed`），选中后证据区只显示该验收关联的记录、焦点移到证据标题；点选证据行会反查高亮它指向的验收（「eX 指向」）并可定位 / 清除；空态提供清除筛选或清除选中；
+  - **证据**：`EvidenceComposition` 四段构成条（实测 / 自述 / 已过期 / 不可验证）、同四态筛选、默认最新 6 条、`显示 X / N 条` 计数与「显示全部 / 收起」；每条显示 kind、ref、状态说明、关联验收、记录时间，并带复制与（文件证据的）打开操作；
+  - **计划 / 历史 / 团队与上下文 / 只读提示 / Star**：计划步骤与依据；历史行；只读团队快照（上下文预算、子智能体、蜂群、Tower，均独立缺省）；Star 行保持在最后；
+  - **交互状态**：筛选、选中与展开由 `derived.ts` 的 `reconcileSelection` 调和——2.5 秒轮询同一任务时保持；切换会话或任务变化时重置；筛选 / 收起导致选中验收不可见、选中证据不可见或其关联验收被筛掉时自动清除并通过 `aria-live` 播报；焦点与滚动只在点击后发生，轮询不扰动。下一步优先级：已关闭 → 阻塞性复核（仅当快照的 `closePolicy.review === 'required'` 且复核为等待中 / 有异议 / 已过期）→ 未覆盖（逐条列出自述 / 已过期 / 不可验证 / 无证据原因并可点击定位）→ 可关闭（`canClose`）→ 等待；等待态带 `reason`：`review` 等待复核、`user` 等待用户确认、`unknown` 等待交付确认。策略不要求复核时，旧复核记录不会阻塞（全覆盖且 `canClose` 为真时直接可关闭）；`acceptance: user` + `review: off` 显示等待用户确认，不再误标为复核阻塞。复核显示状态、reason 与 fix，已关闭显示 outcome、summary 与关闭时间（取 `updatedAt`）。
+- **会话悬浮面板「当前任务」**（`conversation.session.panel.section`，id `mission-deck`，排在「环境」、上下文与活动区块之后）：只做摘要——原生状态行（状态点、状态词、`covered/total`）、最多 3 行目标、20px 覆盖环 + `x/y` + 待补 / 已冻结 / 全覆、单行下一步、读取失败提示，以及单个「打开任务卡」按钮；没有折叠行、验收 / 计划 / 证据明细，也没有刷新按钮；没有任务时不渲染。
+- **聊天快照卡**（`mission_status` / `mission_close`，`tool.call.toolview`）：摘要式只读快照——标题「任务卡」+「快照 · 只读」徽标 + 任务 id + 状态、目标、44px 覆盖环、证据构成条与证据 / 实测 / 自述 / 已过期 / 不可验证计数、静态验收小格（`✓ / ! / ~ / ? / ○`，不可点）、一行下一步、脚注，以及仅在提供 `onOpenCurrent` 时出现的「打开当前任务卡」按钮。它记录调用当时的快照，不跟随后续轮询或右侧栏的筛选 / 选中，也不再渲染证据行、复制 / 打开 / 显示全部或旧五段明细。高频工具 `mission_start`、`mission_evidence`、`mission_plan`、`mission_review` 仍只显示一行紧凑摘要（状态、目标、覆盖数、证据数，以及有不可验证证据时的琥珀色条数）。
+- **输入框上方任务条**（`conversation.input.dock`，与 Service Console 同一位置）：对话里有**未关闭**任务时才显示（状态点 + 状态词 + 目标 + 20px 覆盖环 + `x/y` +「查看任务卡」；待确认交付仍显示），任务关闭后下一次 3 秒轮询消失；绝不自动打开侧栏，读失败保留上一份快照。任务条使用 DSH composer 宽度变量，与 Service Console 同宽并对齐。
+- **三入口直达右栏**：任务条「查看任务卡」、悬浮「打开任务卡」、聊天快照「打开当前任务卡」共用 `openFullCard()`：先 `sidebarRight.openTab(TAB_KIND)` 打开右侧栏「任务卡」；只有侧栏不可用或 `openTab` 同步抛错时才回退 `openMissionAside`（打开会话面板并定位任务区块）。旧的悬浮面板只作为侧栏不可用时的回退，不再是默认入口。
+
+## 数据与快照（v0.10）
+
+- 所有界面读同一份 journal 重放的快照：聊天卡来自工具结果 JSON；右侧栏与悬浮摘要经 `jiyr0119MissionDeck.snapshot(sessionId)` 每 2.5 秒读取；任务条每 3 秒读取。同一会话的轮询合并进行中的读取；右侧栏在文档隐藏或滚动容器不可见时跳过轮询，任务条跳过隐藏文档并捕获读取异常（不产生未处理的 Promise 拒绝）。界面不写 journal，写操作仍只来自模型工具与 `/deck resume`。
+- **快照字段**：`evidence[]` 每条新增可选 `acceptance?: readonly number[]`，表示该证据声明的验收 id（由既有 `EvidenceRecord.acceptance` 投影，浅拷贝）。`parseSnapshot` 保留它，旧快照缺失时按 `[]` 解析；journal 事件格式未变，`digestOfFields`、覆盖与关闭规则未变。
+- **关闭策略快照**：`MissionSnapshot` 新增可选 `closePolicy?: ClosePolicy`（`{ acceptance: 'auto' | 'user', review: 'off' | 'required' }`），由 `snapshotOf(..., policy)` 写入实际生效的策略（含空快照分支）；`emptySnapshot()` 带默认 `{ acceptance: 'auto', review: 'off' }`；`parseSnapshot` 保留并按白名单归一化（未知值落到 `auto` / `off`），旧快照缺失时为 `undefined`，界面按默认 `auto/off` 处理。右侧栏的下一步据此判断复核是否真正阻塞关闭。该字段同样是 additive，journal 未变。
+- **图表**：`src/client/viz.tsx` 提供纯 SVG / 内联样式的 `CoverageRing`（每个验收一条弧段，20 / 44 / 64px）与 `EvidenceComposition`（实测 → 自述 → 已过期 → 不可验证）；只用 DSH 语义 token，带 `role="img"` 与完整 `aria-label`，不依赖外部图表库、不联网。
+- **派生与地址**：`src/client/derived.ts` 集中 `evidenceStatus`、`acceptanceReason`、`coverageOf`、`filterAcceptance`、`filterEvidence`、`evidenceListOf`、`nextStepOf`、`reconcileSelection`；`src/client/file-address.ts` 负责 `parseFileRef` 与 `fileAddressFor`；两者都是纯函数，有独立单测。
 
 ## 边界
 
-- **只读账本**：插件唯一的写是本会话的 journal（`0600`）、关闭时归档到同一 journal 目录的 `cards/`（`0600`），以及复核待定期间的 reviewer 映射 `reviews/`（`0600`）；reviewer 的裁决经该映射写入协调者 journal。插件不改会话日志、不写工作区、自身不发起网络请求。唯一在别处启动的东西是 `mission_review` 通过 Host 的 `subagents` 服务拉起的一个复核子 agent。平台在解析会话目录时可能用 `workingDirectory.ensure` 修复缺失目录，那是平台副作用，不是插件写入。
+- **只读账本**：插件唯一的写是本会话的 journal（`0600`）、关闭时归档到同一 journal 目录的 `cards/`（`0600`），以及复核待定期间的 reviewer 映射 `reviews/`（`0600`）；reviewer 的裁决经该映射写入协调者 journal。插件不改会话日志、不写工作区、自身不发起网络请求；界面里的复制与打开文件只是浏览器 / 右侧栏读取动作，同样不写 journal 或工作区。唯一在别处启动的东西是 `mission_review` 通过 Host 的 `subagents` 服务拉起的一个复核子 agent。平台在解析会话目录时可能用 `workingDirectory.ensure` 修复缺失目录，那是平台副作用，不是插件写入。
 - **不做编排，也不做计划审批**：不编排工作流、不合并代码、不创建 worktree、不接管会话（那是 swarm / Tower 的地盘）；计划审批归 DSH 自带的 plan mode（`/plan`），`mission_plan` 只在任务卡上记录计划。复核只是对任务卡的只读判断，不是分支评审：简报要求 reviewer 只读、只调 `mission_verdict`，但平台层没有工具白名单——子会话继承调用方的工具集。分支/tip 评审仍归 Tower。
 - **不替代 goal / todo**：goal 管「要不要继续跑」，todo 管「下一步做什么」，任务舱只管「交付与证据」。
 - **journal 是实时账本，归档是副本；账本投影暂缓（v0.8）**：`~/.dsh/mission-deck/<会话 id>-<hash>.jsonl`（`0600`；可用 `dataDir` 覆盖）是当前任务卡的来源。v0.8 没有把账本投影进会话日志：DSH 不允许插件向会话日志追加新的事件类型，`appendPluginRecord` 也只保留给 DSH 的实验包。因此 journal 仍是本插件唯一的实时账本，跨会话靠归档卡（`cards/`）续接；会话日志里保留了每次工具调用的原文，但任务卡不会从会话日志重建——删掉 journal 即丢当前任务卡历史（已关闭并写入 `cards/` 的归档副本仍在）。读到坏行会跳过并计数，不会让工具调用失败。
@@ -79,9 +97,11 @@ v0.8 移除了 `gate` 配置，只剩五个配置项：计划只记录，计划�
 
 快照里的 `canClose` 与关闭检查同一口径：覆盖必须完整且新鲜；`review: required` 下没有新鲜 `pass`（缺失、过期或异议）为 false；`acceptance: user` 下卡片上恒为 false，因为关闭时仍需用户确认；计划记录从不影响它。
 
-## 面板里的团队快照（v0.3；v0.9 扩展）
+v0.10.0 没有新增配置项、依赖或网络调用：平台兼容仍是 DSH 0.4.0-rc.1（`engines.dsh`、`cordis` 与 `typert-protocol` 同 v0.9.3），只使用已有 DSH 语义 token 与右侧栏的 `openTab` / `openResource`。`sessions` 只在打开文件证据时按需读取，不加入 `export const inject`；缺少该服务时插件照常加载，只是打开文件返回具名失败。
 
-侧栏面板在任务卡下面多一段**只读**聚合：
+## 右侧栏里的团队快照（v0.3；v0.9 扩展）
+
+右侧栏「任务卡」在任务卡内容下面多一段**只读**聚合：
 
 - **上下文**：优先读 `contextTimeline`，再读 `contextPressure`（优先 `projectedTokens`）与 `tokenMeter.contextPressure`；会话不是 live 时通过 `sessionQuery.observeSession` 读冷投影。没有可用数值就隐藏这张卡；
 - **子智能体**：`subagents.listDescendants(sessionId)` 给出的当前会话子任务（仅 `child` 行，最多 30 条，显示标签与层级缩进；运行中显示状态词，未运行状态保留在标题与屏幕阅读器文本中）；超时或服务不可用时隐藏；
@@ -98,7 +118,17 @@ v0.8 移除了 `gate` 配置，只剩五个配置项：计划只记录，计划�
 
 ## 模型不调用怎么办
 
-插件不强制工具调用。它靠的是一段简短的常驻系统提示；任务条、面板和聊天卡都只在任务已经开出来之后才存在。模型始终不调 `mission_start`，`/deck status` 与面板就一直是空态——不会有任何东西凭空出现。直接说「用任务舱开一个任务」，或让它先调 `mission_start`。
+插件不强制工具调用。它靠的是一段简短的常驻系统提示；任务条、右侧栏「任务卡」、悬浮摘要和聊天卡都只在任务已经开出来之后才存在。模型始终不调 `mission_start`，`/deck status` 与右侧栏就一直是空态——不会有任何东西凭空出现。直接说「用任务舱开一个任务」，或让它先调 `mission_start`。
+
+## 已知限制（v0.10）
+
+- **悬浮面板不会自动关闭**：点击「打开任务卡」只选中右侧栏「任务卡」标签；会话面板的可见性状态归 `dsh-client-ui-session-panel` 所有，插件没有关闭它的公开接口，所以它会保持打开。旧的 DOM 回退路径依赖 `data-session-panel-toggle` / `data-session-panel-section` / `data-section-collapse`，平台改名时只影响回退路径。
+- **文件行号只对纯文本 / Code 预览生效**：Markdown、PDF、Office 等预览忽略 `line`，只打开文件。
+- **工作区外路径不做围栏**：证据 ref 中的 `../` 与工作区外绝对路径按平台自身行为解析，任务舱不额外拦截。
+- **打开文件与复制有环境前提**：打开需要可解析的会话工作目录、`sessions` 服务与右侧栏 `openResource`；缺一即返回具名失败并提示（`ev.openFailed`）。复制优先 `navigator.clipboard.writeText`，失败时降级 `execCommand('copy')`，再失败提示手动选择。
+- **聊天快照是历史快照**：不跟随轮询，也不参与右侧栏筛选 / 选中。
+- **旧快照缺少 `closePolicy`**：界面按默认 `auto/off` 解释下一步；若原配置为 `review: required`，旧快照中的复核不会被判定为阻塞（可能落入等待交付确认）。当前宿主生成的新快照始终带该字段。
+- **验证范围**：真实浏览器验收基于 Chromium 1280×720（DSH 0.4.0-rc.1）；Safari / Firefox、真实远程 / SSH host、真实剪贴板权限差异、会话面板主动关闭、细粒度对比度自动审计与非 Chromium 布局尚未验证。深色主题经 Playwright `emulateMedia` 人工查看，无自动对比度审计。
 
 ## 路线图
 
@@ -115,10 +145,12 @@ v0.8 移除了 `gate` 配置，只剩五个配置项：计划只记录，计划�
 - v0.9.1：任务卡注册进会话悬浮面板（与 `conversation.session.panel.section` 的环境/上下文并列）；任务条宽度对齐 Service Console，打开任务卡优先定位悬浮面板。
 - v0.9.2：悬浮任务卡改用 DSH 原生尺寸与原生行标记，验收/计划/证据可折叠，排序在面板最后，并补上刷新和打开完整卡两个查看操作。
 - v0.9.3：适配 DSH 0.4.0-rc.1——engines、cordis 与平台 devDependency 对齐 0.4.0-rc.1，客户端等待 `remote:jiyr0119MissionDeck`，兼容矩阵 pinned 到 0.4.0-rc.1。
+- v0.10：界面收敛到右侧栏唯一实时「任务卡」——任务条、悬浮摘要与聊天快照改为摘要 / 只读快照，三入口直达右栏；新增覆盖环、证据构成图、验收 / 证据筛选联动与反查、按实际关闭策略判断复核阻塞的下一步引导、显示全部、复制 ref、打开文件证据；快照新增 `evidence[].acceptance` 与 `closePolicy`；轮询合并、多实例 id 与异步反馈隔离。
 
 当前：
 
-- **v0.9.3（当前）**：适配 DSH 0.4.0-rc.1——`engines.dsh` 为 `>=0.4.0-rc.1 <0.5.0-0`，`@deepseek-ai/cordis` 为 `~4.3.0`，`@deepseek-ai/dsh-typert-protocol` 为 `0.4.0-rc.1`；客户端等待关联服务键 `remote:jiyr0119MissionDeck`，兼容矩阵 pinned 到 `0.4.0-rc.1`。0.4 破坏面核对未发现其他适用项；输入区停靠区按指南保留 `--dsh-composer-card-max-width`。七个工具、`/deck`、五项配置与 Remote `snapshot`/`team` 契约均未变，详见 [CHANGELOG.md](./CHANGELOG.md#093--2026-12-28)。
+- **v0.10.0（当前）**：入口收敛与右侧栏交互（覆盖环 / 证据构成图、验收 / 证据筛选联动与反查、下一步引导、显示全部、复制 ref、打开文件证据）；聊天只读快照与悬浮「当前任务」摘要；快照新增 `evidence[].acceptance`（旧快照按 `[]` 解析）与 `closePolicy`（旧快照按默认 `auto/off`，下一步仅在 `review: required` 时把复核视为阻塞）、轮询合并与多实例 id、异步反馈隔离；新增 `derived.ts` / `viz.tsx` / `file-address.ts`。17 个测试文件、385 项全部通过，`pnpm typecheck` 通过；真实隔离 DSH 0.4.0-rc.1 Web 验收（Chromium 1280×720）结论不变。详见 [CHANGELOG.md](./CHANGELOG.md#0100--2026-12-29)。
+- **v0.9.3**：适配 DSH 0.4.0-rc.1——`engines.dsh` 为 `>=0.4.0-rc.1 <0.5.0-0`，`@deepseek-ai/cordis` 为 `~4.3.0`，`@deepseek-ai/dsh-typert-protocol` 为 `0.4.0-rc.1`；客户端等待关联服务键 `remote:jiyr0119MissionDeck`，兼容矩阵 pinned 到 `0.4.0-rc.1`。0.4 破坏面核对未发现其他适用项；输入区停靠区按指南保留 `--dsh-composer-card-max-width`。七个工具、`/deck`、五项配置与 Remote `snapshot`/`team` 契约均未变，详见 [CHANGELOG.md](./CHANGELOG.md#093--2026-12-28)。
 - **v0.9.2**：悬浮任务卡的原生尺寸、折叠分组、末位排序与查看操作，详见 [CHANGELOG.md](./CHANGELOG.md#092--2026-12-28)。
 - **v0.9.1**：会话悬浮面板任务区块与任务条宽度对齐，详见 [CHANGELOG.md](./CHANGELOG.md#091--2026-12-28)。
 - **v0.9.0**：界面重做，详见 [CHANGELOG.md](./CHANGELOG.md#090--2026-12-28)。七个工具、`/deck` 命令与关闭规则不变。
@@ -129,7 +161,7 @@ v0.8 移除了 `gate` 配置，只剩五个配置项：计划只记录，计划�
 
 下一步：
 
-- 继续观察真实使用数据，再决定是否做账本投影或证据可核验深化；不加新的审批门禁。
+- 继续观察真实使用数据，再决定是否做账本投影或证据可核验深化；不加新的审批门禁。v0.10 先把界面收敛到唯一实时卡；Safari / Firefox、真实远程 host 与非 Chromium 布局留待后续真实使用验证。
 
 ## 和 plan mode、Tower 的分工
 

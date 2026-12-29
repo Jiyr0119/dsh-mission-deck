@@ -1,7 +1,11 @@
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { digestOfFields, isStale, replayAll, snapshotOf, summaryOf } from '../src/host/mission'
-import type { JournalEvent } from '../src/host/store'
-import { formatCard, formatMarkdown } from '../src/shared'
+import { missionSnapshotText } from '../src/host/remote'
+import { MissionStore, type JournalEvent } from '../src/host/store'
+import { formatCard, formatMarkdown, parseSnapshot } from '../src/shared'
 
 function ev(kind: string, at: string, rest: Record<string, unknown>): JournalEvent {
   return { v: 1, at, kind, ...rest } as JournalEvent
@@ -159,6 +163,87 @@ describe('card fields', () => {
     const snapshot = snapshotOf(replayAll(events), null, '2026-12-18T00:00:03.000Z')
     expect(snapshot.id).toBe('m-2')
     expect(snapshot.history.map((item) => item.id)).toEqual(['m-1'])
+  })
+})
+
+describe('evidence acceptance projection', () => {
+  const at = '2026-12-18T00:00:03.000Z'
+  const head = 'aaaaaaa'
+  const events = [
+    START,
+    ev('mission/evidence', '2026-12-18T00:00:01.000Z', {
+      missionId: 'm-1',
+      evidence: { id: 'e-1', kind: 'test', ref: 'run_1', tip: head, acceptance: [1, 2] },
+    }),
+    ev('mission/evidence', '2026-12-18T00:00:01.500Z', {
+      missionId: 'm-1',
+      evidence: { id: 'e-2', kind: 'note', ref: 'claim', note: 'done' },
+    }),
+  ]
+
+  it('projects the acceptance ids written in the journal onto each evidence row', () => {
+    const [state] = replayAll(events)
+    const snapshot = snapshotOf(replayAll(events), head, at)
+    expect(snapshot.evidence[0]?.acceptance).toEqual([1, 2])
+    // An evidence record written without acceptance ids projects as an empty list.
+    expect(snapshot.evidence[1]?.acceptance).toEqual([])
+    // The card row agrees with the replayed journal record, including order.
+    expect(snapshot.evidence.map((record) => record.acceptance)).toEqual(state?.evidence.map((record) => record.acceptance))
+  })
+
+  it('keeps acceptance through a snapshot JSON round-trip', () => {
+    const snapshot = snapshotOf(replayAll(events), head, at)
+    const parsed = parseSnapshot(JSON.stringify(snapshot))
+    expect(parsed).not.toBeNull()
+    expect(parsed?.evidence.map((record) => record.acceptance)).toEqual([[1, 2], []])
+    expect(parsed?.acceptance).toEqual(snapshot.acceptance)
+    expect(parsed?.status).toBe(snapshot.status)
+  })
+
+  it('reads pre-v0.10 snapshot JSON without acceptance as an empty list', () => {
+    const snapshot = snapshotOf(replayAll(events), head, at)
+    const legacy = JSON.parse(JSON.stringify(snapshot)) as { evidence: Record<string, unknown>[] }
+    for (const record of legacy.evidence) delete record.acceptance
+    const parsed = parseSnapshot(JSON.stringify(legacy))
+    expect(parsed).not.toBeNull()
+    expect(parsed?.evidence).toHaveLength(2)
+    expect(parsed?.evidence.map((record) => record.acceptance)).toEqual([[], []])
+    // Everything else stays exactly as the legacy snapshot had it.
+    expect(parsed?.acceptance).toEqual(snapshot.acceptance)
+    expect(parsed?.status).toBe(snapshot.status)
+    expect(parsed?.counts).toEqual(snapshot.counts)
+  })
+
+  it('keeps acceptance after close and leaves history rows without evidence fields', () => {
+    const closed = [
+      ...events,
+      ev('mission/closed', '2026-12-18T00:00:02.000Z', { missionId: 'm-1', outcome: 'delivered', acceptedBy: 'auto', covered: 2, total: 2 }),
+      ev('mission/started', '2026-12-18T00:00:02.500Z', { missionId: 'm-2', goal: 'next', acceptance: ['x'] }),
+    ]
+    // The closed mission is shown as the card itself when nothing is open.
+    const latestClosed = snapshotOf(replayAll(closed.slice(0, events.length + 1)), head, at)
+    expect(latestClosed.closed).toBe(true)
+    expect(latestClosed.evidence[0]?.acceptance).toEqual([1, 2])
+
+    // Earlier closed missions travel as history rows with no evidence or acceptance fields.
+    const snapshot = snapshotOf(replayAll(closed), head, at)
+    expect(snapshot.id).toBe('m-2')
+    expect(snapshot.history[0]).toMatchObject({ id: 'm-1' })
+    expect(snapshot.history[0]).not.toHaveProperty('evidence')
+    expect(snapshot.history[0]).not.toHaveProperty('acceptance')
+  })
+
+  it('serializes acceptance through missionSnapshotText for the panel read', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'mission-deck-acceptance-'))
+    try {
+      const store = new MissionStore(dir)
+      for (const event of events) await store.append('s1', event)
+      const parsed = parseSnapshot(await missionSnapshotText(store, 's1', head))
+      expect(parsed?.evidence[0]?.acceptance).toEqual([1, 2])
+      expect(parsed?.evidence[1]?.acceptance).toEqual([])
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
   })
 })
 
@@ -359,6 +444,18 @@ describe('close policy and canClose', () => {
   it('defaults to the off policy and reports closeable once covered', () => {
     expect(snapshotOf(replayAll(covered), head, at).canClose).toBe(true)
     expect(snapshotOf(replayAll(covered), head, at, { acceptance: 'auto', review: 'off' }).canClose).toBe(true)
+  })
+
+  it('carries the effective close policy in the snapshot and keeps it through parseSnapshot', () => {
+    expect(snapshotOf(replayAll(covered), head, at).closePolicy).toEqual({ acceptance: 'auto', review: 'off' })
+    const snapshot = snapshotOf(replayAll(covered), head, at, { acceptance: 'user', review: 'required' })
+    expect(snapshot.closePolicy).toEqual({ acceptance: 'user', review: 'required' })
+    expect(parseSnapshot(JSON.stringify(snapshot))?.closePolicy).toEqual({ acceptance: 'user', review: 'required' })
+    const legacy = JSON.parse(JSON.stringify(snapshot)) as Record<string, unknown>
+    delete legacy.closePolicy
+    expect(parseSnapshot(JSON.stringify(legacy))?.closePolicy).toBeUndefined()
+    expect(snapshotOf(replayAll(covered), head, at, { acceptance: 'user', review: 'off' }).closePolicy)
+      .toEqual({ acceptance: 'user', review: 'off' })
   })
 
   it('never lets a plan block close: recorded or legacy approved plans stay closeable', () => {

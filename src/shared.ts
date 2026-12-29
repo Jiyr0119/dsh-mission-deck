@@ -89,6 +89,8 @@ export interface EvidenceView {
   readonly stale: boolean
   /** True for measured kinds with no verifiable commit tip (or unknown HEAD); never covers. */
   readonly unverifiable: boolean
+  /** Acceptance ids this record claims to cover; omitted on snapshots written before v0.10. */
+  readonly acceptance?: readonly number[]
   /** ISO-8601 time the record was written. */
   readonly at: string
 }
@@ -196,6 +198,12 @@ export interface MissionSnapshot {
   readonly resumedFrom: string | null
   /** Reviewer state, or null when no review was requested. */
   readonly review: ReviewView | null
+  /**
+   * Close checks in effect when this snapshot was produced. Additive in v0.10; absent
+   * on older snapshots, where the UI falls back to the default policy. The sidebar's
+   * next step uses it to know whether a review actually blocks closing.
+   */
+  readonly closePolicy?: ClosePolicy
   /** Counts shown in the card footer and used by tests. */
   readonly counts: {
     readonly evidence: number
@@ -248,6 +256,7 @@ export function emptySnapshot(): MissionSnapshot {
     acceptedBy: null,
     resumedFrom: null,
     review: null,
+    closePolicy: DEFAULT_CLOSE_POLICY,
     counts: { evidence: 0, measured: 0, self: 0, stale: 0, unverifiable: 0 },
   }
 }
@@ -291,6 +300,12 @@ export function parseSnapshot(text: string): MissionSnapshot | null {
       acceptedBy: record.acceptedBy === 'user' || record.acceptedBy === 'auto' ? record.acceptedBy : null,
       resumedFrom: typeof record.resumedFrom === 'string' ? record.resumedFrom : null,
     review: record.review ?? null,
+    closePolicy: record.closePolicy === undefined || record.closePolicy === null
+      ? undefined
+      : {
+          acceptance: record.closePolicy.acceptance === 'user' ? 'user' : 'auto',
+          review: record.closePolicy.review === 'required' ? 'required' : 'off',
+        },
     counts: {
       evidence: typeof counts.evidence === 'number' ? counts.evidence : 0,
       measured: typeof counts.measured === 'number' ? counts.measured : 0,
@@ -308,6 +323,9 @@ export function parseSnapshot(text: string): MissionSnapshot | null {
         self: item?.self === true,
         stale: item?.stale === true,
         unverifiable: item?.unverifiable === true,
+        acceptance: Array.isArray(item?.acceptance)
+          ? item.acceptance.filter((value): value is number => typeof value === 'number' && Number.isInteger(value))
+          : [],
         at: typeof item?.at === 'string' ? item.at : '',
       })),
     } as MissionSnapshot

@@ -63,15 +63,48 @@ describe('dockVisible', () => {
 })
 
 describe('MissionDockView', () => {
-  it('renders status, goal, coverage and the manual open button for an open mission', () => {
+  it('renders status, goal, a 20px coverage ring with x/y and the open button', () => {
     const html = renderView(open)
     expect(html).toContain('data-dsh-mission-dock')
     expect(html).toContain('dock.label')
     expect(html).toContain('status.active')
     expect(html).toContain('把搜索延迟降到 200ms 内')
-    expect(html).toContain('1/2')
+    expect(html).toContain('data-dsh-mission-dock-coverage')
+    expect(html).toContain('data-dsh-mission-coverage-ring')
+    // The ring is 20px and carries status + counts in its accessible label.
+    expect(html).toContain('width:20px')
+    expect(html).toContain('role="img"')
+    expect(html).toContain('aria-label="dock.label · status.active · card.acceptance 1/2 · ring.attention 1 · ring.empty 0"')
+    // Plain x/y next to the ring.
+    expect(html).toContain('>1/2<')
     expect(html).toContain('dock.open')
+    expect(html).toContain('data-dsh-mission-dock-open')
+    expect(html).toContain('type="button"')
+    // No arrow glyph on the button.
+    expect(html).not.toContain('↗')
     expect(html).not.toContain('status.delivered')
+  })
+
+  it('maps each criterion to a ring tone: covered green, warning amber, else neutral', () => {
+    const html = renderView(open)
+    expect(html).toContain('data-segment="1"')
+    expect(html).toContain('data-segment="2"')
+    expect(html).toContain('data-tone="green"')
+    expect(html).toContain('data-tone="amber"')
+
+    const neutral: MissionSnapshot = {
+      ...open,
+      acceptance: [
+        { id: 1, text: 'covered', covered: true, evidence: ['run'], selfOnly: false, expired: false, unverifiable: false },
+        { id: 2, text: 'no evidence', covered: false, evidence: [], selfOnly: false, expired: false, unverifiable: false },
+      ],
+      counts: { evidence: 1, measured: 1, self: 0, stale: 0, unverifiable: 0 },
+    }
+    const neutralHtml = renderView(neutral)
+    expect(neutralHtml).toContain('data-tone="green"')
+    expect(neutralHtml).toContain('data-tone="neutral"')
+    expect(neutralHtml).not.toContain('data-tone="amber"')
+    expect(neutralHtml).toContain('ring.attention 0 · ring.empty 1')
   })
 
   it('shows the ready state for a delivered mission that is not closed yet', () => {
@@ -113,5 +146,29 @@ describe('dock auto-open removal', () => {
     // The only call into the open ref is the button path handed to the view.
     expect(source.match(/openRef\.current\?\.\(\)/gu) ?? []).toHaveLength(1)
     expect(source).toContain('onOpen={() => openRef.current?.()}')
+  })
+})
+
+describe('dock polling guards', () => {
+  const source = readFileSync(resolve(process.cwd(), 'src/client/dock.tsx'), 'utf8')
+
+  it('keeps the 3000 ms poll and skips hidden documents', () => {
+    expect(source).toContain('POLL_MS = 3000')
+    expect(source).toContain("document.visibilityState === 'hidden'")
+    expect(source).toContain('clearInterval(timer)')
+  })
+
+  it('guards reads with a monotonic sequence so a slow read cannot overwrite a newer one', () => {
+    // Latest read wins: each load claims a sequence and only commits when it is still
+    // the newest and the session has not changed.
+    expect(source).toContain('seqRef')
+    expect(source).toContain('const seq = ++seqRef.current')
+    expect(source).toContain('seq !== seqRef.current')
+    expect(source).toContain('sessionRef.current !== target')
+    // A session switch invalidates in-flight reads and drops the previous snapshot.
+    expect(source).toContain('seqRef.current += 1')
+    expect(source).toContain('setSnapshot(null)')
+    // A failed read keeps the last good snapshot: only ok outcomes commit.
+    expect(source).toMatch(/if \(outcome\.ok\) setSnapshot\(outcome\.snapshot\)/u)
   })
 })

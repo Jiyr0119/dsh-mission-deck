@@ -404,6 +404,7 @@ function cardFields(state: MissionState, head: string | null): {
       self: flags.self,
       stale: flags.stale,
       unverifiable: flags.unverifiable,
+      acceptance: [...record.acceptance],
       at: record.at,
     }
   })
@@ -521,6 +522,7 @@ export function snapshotOf(
       acceptedBy: null,
       resumedFrom: null,
       review: null,
+      closePolicy: policy,
       counts: { evidence: 0, measured: 0, self: 0, stale: 0, unverifiable: 0 },
     }
   }
@@ -557,6 +559,7 @@ export function snapshotOf(
     canClose,
     uncovered: fields.acceptance.filter((item) => !item.covered).map((item) => item.id),
     resumedFrom: chosen.resumedFrom,
+    closePolicy: policy,
     review: ((): MissionSnapshot['review'] => {
       if (chosen.verdict !== null) {
         return {

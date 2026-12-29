@@ -3,9 +3,10 @@
  *
  * Registered in `conversation.input.dock` — full-width entries above the composer card,
  * the same place dsh-service-console puts its background-services bar. Shown only while
- * the current conversation has an open mission. v0.9 keeps it to two compact rows: a
- * status/goal line and a segmented coverage track, so progress is visible without
- * opening the sidebar. The strip never opens the sidebar tab by itself.
+ * the current conversation has an open mission. v0.10 keeps it to one compact row:
+ * status dot + status word + truncated goal + a 20px coverage ring with `x/y` + the
+ * "View mission card" button. The strip never opens the sidebar tab by itself; the button
+ * (or the caller's other entry points) opens the right-sidebar card directly.
  *
  * @module @jiyr0119/dsh-mission-deck/client/dock
  */
@@ -51,6 +52,12 @@ export declare function MissionDockView({ snapshot, t, onOpen }: MissionDockView
 /**
  * Render the live mission strip: poll the Host and hand the snapshot to the view.
  * The strip never opens the sidebar on its own; only the button does.
+ *
+ * Reads are sequenced: only the newest read may write state, and a session switch bumps
+ * the sequence and drops the previous snapshot, so a slow read from the old session (or
+ * an earlier poll) can never resurrect a stale card. A failed refresh keeps the last good
+ * snapshot; a closed or empty mission is handled by the view returning null. Polling is
+ * skipped while the document is hidden, and the timer is cleared on unmount.
  * @param props - session id, translate seat, Host read and open action.
  * @returns the strip or null while there is no open mission.
  */

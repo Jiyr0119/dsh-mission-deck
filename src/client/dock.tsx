@@ -3,18 +3,19 @@
  *
  * Registered in `conversation.input.dock` — full-width entries above the composer card,
  * the same place dsh-service-console puts its background-services bar. Shown only while
- * the current conversation has an open mission. v0.9 keeps it to two compact rows: a
- * status/goal line and a segmented coverage track, so progress is visible without
- * opening the sidebar. The strip never opens the sidebar tab by itself.
+ * the current conversation has an open mission. v0.10 keeps it to one compact row:
+ * status dot + status word + truncated goal + a 20px coverage ring with `x/y` + the
+ * "View mission card" button. The strip never opens the sidebar tab by itself; the button
+ * (or the caller's other entry points) opens the right-sidebar card directly.
  *
  * @module @jiyr0119/dsh-mission-deck/client/dock
  */
 import { useEffect, useRef, useState, type JSX } from 'react'
 import type { MissionSnapshot } from '../shared'
 import type { SnapshotOutcome } from './remote'
-import { acceptanceTone, coverageOf, statusOf } from './sections'
-import { COLORS, LINK_TEXT, MONO, toneColor, toneText } from './theme'
-import { ProgressSegments } from './ui'
+import { acceptanceReason, coverageOf } from './derived'
+import { COLORS, LINK_TEXT, MONO, toneColor, toneText, type Tone } from './theme'
+import { CoverageRing } from './viz'
 
 /** How often the strip re-reads the card while the conversation is open. */
 const POLL_MS = 3000
@@ -67,6 +68,35 @@ export interface MissionDockViewProps {
   readonly onOpen?: () => void
 }
 
+/** Status label and tone for one snapshot; same rules as the sidebar status chip. */
+function statusOf(snapshot: MissionSnapshot): { key: string, tone: Tone } {
+  if (snapshot.closed) {
+    return snapshot.outcome === 'delivered'
+      ? { key: 'status.delivered', tone: 'green' }
+      : snapshot.outcome === 'partial'
+        ? { key: 'status.partial', tone: 'amber' }
+        : { key: 'status.abandoned', tone: 'red' }
+  }
+  return snapshot.status === 'delivered'
+    ? { key: 'status.ready', tone: 'green' }
+    : { key: 'status.active', tone: 'accent' }
+}
+
+/**
+ * Tone for one ring segment: covered → green, uncovered with a warning flag → amber,
+ * everything else → neutral. Mirrors the three buckets `coverageOf` returns: covered,
+ * attention and empty.
+ */
+function acceptanceTone(item: MissionSnapshot['acceptance'][number]): Tone {
+  switch (acceptanceReason(item)) {
+    case 'covered': return 'green'
+    case 'expired':
+    case 'selfOnly':
+    case 'unverifiable': return 'amber'
+    default: return 'neutral'
+  }
+}
+
 /**
  * Render the compact mission strip, or nothing when there is no open mission.
  * @param props - snapshot, translate seat and open action.
@@ -75,15 +105,16 @@ export interface MissionDockViewProps {
 export function MissionDockView({ snapshot, t, onOpen }: MissionDockViewProps): JSX.Element | null {
   if (snapshot === null || !dockVisible(snapshot)) return null
 
-  const { covered, total, percent } = coverageOf(snapshot)
+  const { covered, total, percent, attention, empty } = coverageOf(snapshot)
   const status = statusOf(snapshot)
   const statusColor = toneColor(status.tone)
   const statusText = toneText(status.tone)
   const tones = snapshot.acceptance.map(acceptanceTone)
+  const ringLabel = `${t('dock.label')} · ${t(status.key)} · ${t('card.acceptance')} ${covered}/${total} · ${t('ring.attention')} ${attention} · ${t('ring.empty')} ${empty}`
 
   return (
     <div
-      data-dsh-mission-dock
+      data-dsh-mission-dock=""
       style={{
         boxSizing: 'border-box',
         width: 'calc(100% - var(--dsh-composer-side-clearance) - var(--dsh-composer-side-clearance) - var(--dsh-composer-dock-inset) - var(--dsh-composer-dock-inset) - var(--dsh-composer-dock-inset) - var(--dsh-composer-dock-inset))',
@@ -109,18 +140,20 @@ export function MissionDockView({ snapshot, t, onOpen }: MissionDockViewProps): 
         {snapshot.goal}
       </span>
       <span
-        title={`${t('card.acceptance')} ${covered}/${total} · ${percent}%`}
-        style={{ flex: 'none', fontFamily: MONO, fontSize: 10.5, color: COLORS.muted, whiteSpace: 'nowrap' }}
+        data-dsh-mission-dock-coverage=""
+        style={{ flex: 'none', display: 'inline-flex', alignItems: 'center', gap: 4, minWidth: 0 }}
       >
-        {t('card.acceptance')} {covered}/{total}
-      </span>
-      <span style={{ flex: 'none', width: 44, display: 'flex' }}>
-        <div style={{ flex: 1 }}>
-          <ProgressSegments tones={tones.length > 0 ? tones : ['neutral']} height={4} label={`${t('card.acceptance')} ${covered}/${total}`} />
-        </div>
+        <CoverageRing tones={tones} covered={covered} total={total} size={20} label={ringLabel} />
+        <span
+          title={`${t('card.acceptance')} ${covered}/${total} · ${percent}%`}
+          style={{ fontFamily: MONO, fontSize: 10.5, color: COLORS.muted, whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' }}
+        >
+          {covered}/{total}
+        </span>
       </span>
       <button
         type="button"
+        data-dsh-mission-dock-open=""
         onClick={() => { try { onOpen?.() } catch { /* the sidebar may not be mounted in this shell */ } }}
         style={{
           flex: 'none',
@@ -145,6 +178,12 @@ export function MissionDockView({ snapshot, t, onOpen }: MissionDockViewProps): 
 /**
  * Render the live mission strip: poll the Host and hand the snapshot to the view.
  * The strip never opens the sidebar on its own; only the button does.
+ *
+ * Reads are sequenced: only the newest read may write state, and a session switch bumps
+ * the sequence and drops the previous snapshot, so a slow read from the old session (or
+ * an earlier poll) can never resurrect a stale card. A failed refresh keeps the last good
+ * snapshot; a closed or empty mission is handled by the view returning null. Polling is
+ * skipped while the document is hidden, and the timer is cleared on unmount.
  * @param props - session id, translate seat, Host read and open action.
  * @returns the strip or null while there is no open mission.
  */
@@ -157,18 +196,39 @@ export function MissionDock(props: DockProps): JSX.Element | null {
   const alive = useRef(true)
   const sessionRef = useRef(sessionId)
   sessionRef.current = sessionId
+  /** Monotonic read sequence: only the latest in-flight read may commit its snapshot. */
+  const seqRef = useRef(0)
   const [snapshot, setSnapshot] = useState<MissionSnapshot | null>(null)
 
   useEffect(() => {
     alive.current = true
+    sessionRef.current = sessionId
+    // Bump on every session change so a read started for the previous session can never
+    // pass the sequence check, even before its promise settles.
+    seqRef.current += 1
+    // A different session must not keep showing the previous card while its read is in
+    // flight; a failed refresh of the same session keeps the previous snapshot.
     setSnapshot(null)
     if (typeof sessionId !== 'string' || sessionId === '') {
       return () => { alive.current = false }
     }
+    const target = sessionId
+    let inFlight = false
     const load = async (): Promise<void> => {
-      const outcome = await snapshotRef.current(sessionId)
-      if (!alive.current || sessionRef.current !== sessionId) return
-      if (outcome.ok) setSnapshot(outcome.snapshot)
+      // Coalesce polling ticks while a read is slow: invalidating the only in-flight
+      // read on every tick could starve the strip forever (and stack requests).
+      if (inFlight) return
+      inFlight = true
+      const seq = ++seqRef.current
+      try {
+        const outcome = await snapshotRef.current(target)
+        if (!alive.current || sessionRef.current !== target || seq !== seqRef.current) return
+        if (outcome.ok) setSnapshot(outcome.snapshot)
+      } catch {
+        /* keep the previous strip; the next tick retries */
+      } finally {
+        inFlight = false
+      }
     }
     void load()
     const timer = setInterval(() => {

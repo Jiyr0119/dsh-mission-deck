@@ -61,7 +61,7 @@ interface Manifest {
 describe('DSH 0.4 release metadata', () => {
   it('targets 0.4.0-rc.1 with the matching cordis and platform devDependency ranges', () => {
     const manifest = JSON.parse(read('package.json')) as Manifest
-    expect(manifest.version).toBe('0.9.3')
+    expect(manifest.version).toBe('0.10.0')
     expect(manifest.engines?.dsh).toBe('>=0.4.0-rc.1 <0.5.0-0')
     expect(manifest.devDependencies?.['@deepseek-ai/cordis']).toBe('~4.3.0')
     expect(manifest.peerDependencies?.['@deepseek-ai/cordis']).toBe('~4.3.0')
@@ -80,16 +80,16 @@ describe('DSH 0.4 release metadata', () => {
   })
 
   it('keeps the docs and changelog on the same release', () => {
-    expect(read('CHANGELOG.md').startsWith('# Changelog\n\n## 0.9.3 — 2026-12-28\n')).toBe(true)
-    expect(read('docs/DETAIL.md').startsWith('# Mission Deck — design notes (v0.9.3)')).toBe(true)
-    expect(read('docs/DETAIL.zh.md').startsWith('# 任务舱 · 设计说明（v0.9.3）')).toBe(true)
-    expect(read('docs/COMPARISON.md').startsWith('# Mission Deck vs. Tower (and the neighbours) — v0.9.3')).toBe(true)
-    expect(read('docs/COMPARISON.zh.md').startsWith('# 任务舱 vs Tower（以及邻居们）— v0.9.3')).toBe(true)
+    expect(read('CHANGELOG.md').startsWith('# Changelog\n\n## 0.10.0 — 2026-12-29\n')).toBe(true)
+    expect(read('docs/DETAIL.md').startsWith('# Mission Deck — design notes (v0.10.0)')).toBe(true)
+    expect(read('docs/DETAIL.zh.md').startsWith('# 任务舱 · 设计说明（v0.10.0）')).toBe(true)
+    expect(read('docs/COMPARISON.md').startsWith('# Mission Deck vs. Tower (and the neighbours) — v0.10.0')).toBe(true)
+    expect(read('docs/COMPARISON.zh.md').startsWith('# 任务舱 vs Tower（以及邻居们）— v0.10.0')).toBe(true)
     for (const file of ['README.md', 'README.zh.md']) {
       expect(read(file)).toContain('![DSH](https://img.shields.io/badge/DSH-0.4.0--rc.x-4c8dff)')
     }
-    expect(read('README.md')).toContain('**v0.9.3 (current)**')
-    expect(read('README.zh.md')).toContain('**v0.9.3（当前）**')
+    expect(read('README.md')).toContain('**v0.10.0 (current)**')
+    expect(read('README.zh.md')).toContain('**v0.10.0（当前）**')
   })
 })
 

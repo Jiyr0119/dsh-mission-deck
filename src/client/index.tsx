@@ -9,8 +9,14 @@
  *    session, read through the plugin's own Typert Remote namespace
  *    (`ctx.remote[MISSION_NAMESPACE]`);
  * 3. a section in the floating Session panel (`conversation.session.panel.section`,
- *    the same panel that hosts Environment / Context), so the mission card can sit
- *    beside the conversation instead of only in the right sidebar.
+ *    the same panel that hosts Environment / Context), now a compact summary of the
+ *    current mission rather than a second full card.
+ * 4. a one-row mission strip in the composer dock (`conversation.input.dock`).
+ *
+ * v0.10 entry convergence: the right-sidebar tab is the single live card. The dock
+ * strip, the floating summary and the chat snapshot's "Open current mission card" button
+ * all call the same `openFullCard()` helper, which opens the tab first and only falls
+ * back to the floating Session panel when `sidebarRight` is genuinely unavailable.
  *
  * Slot writes go through `registerSlot()`, which owns the explicit priority, the
  * duplicate-apply guard and the catch that keeps a delayed-declaration failure from
@@ -22,6 +28,7 @@
 import { Component, type JSX, type ReactNode } from 'react'
 import { CARD_TOOL_NAMES, MISSION_NAMESPACE, PACKAGE_NAME, TAB_KIND, emptyTeamView } from '../shared'
 import { MissionCard, type ToolviewProps } from './card'
+import { fileAddressFor, isAbsPath, parseFileRef } from './file-address'
 import { DICTS, LOCALE_IDS } from './locales'
 import { MissionPanel, type PanelProps } from './panel'
 import { MissionDock, type DockProps } from './dock'
@@ -57,9 +64,10 @@ const CARD_PRIORITY = -1
  * Tools that keep the full card in chat.
  *
  * `mission_status` is the user's explicit "show me the card" request and `mission_close`
- * is the final verdict, so both render the complete acceptance/evidence view. The other
- * card tools (`mission_start`, `mission_evidence`, `mission_plan`, `mission_review`) are
- * high-frequency bookkeeping and render the compact one-line summary instead (v0.7).
+ * is the final verdict, so both render the read-only snapshot card with its "Open current
+ * mission card" action. The other card tools (`mission_start`, `mission_evidence`,
+ * `mission_plan`, `mission_review`) are high-frequency bookkeeping and render the compact
+ * one-line summary instead (v0.7).
  */
 const FULL_CARD_TOOLS: ReadonlySet<string> = new Set(['mission_status', 'mission_close'])
 
@@ -79,6 +87,77 @@ interface LocaleLike {
 
 interface SidebarRightLike {
   openTab?(kind: string, options?: unknown): void
+  /** Open a platform resource (e.g. an evidence file) in the right sidebar. */
+  openResource?(address: string, options?: { params?: { line?: number } }): unknown
+}
+
+/** Outcome of asking the right sidebar to open one evidence reference. */
+export interface OpenFileResult {
+  readonly ok: boolean
+  readonly error?: string
+}
+
+/**
+ * Minimal structural face of the client `sessions` service used to resolve a working
+ * directory at click time. Kept local (no platform import) so the browser bundle stays
+ * pure; every member is optional because the service shape differs across DSH shells.
+ */
+interface SessionsLike {
+  list?: {
+    getSnapshot?: () => { byId?: Record<string, { cwd?: string, projectionValues?: { workingDirectory?: unknown } }> }
+  }
+  binding?: (id: string) => {
+    session?: {
+      executionWorkingDirectory?: () => string | undefined
+      projections?: { faceOf?: (key: string) => { getSnapshot?: () => unknown } }
+    }
+  } | undefined
+}
+
+/** Shape of the `workingDirectoryHost` projection, when the shell publishes it. */
+interface WorkingDirectoryHost {
+  readonly id?: unknown
+  readonly cwd?: unknown
+}
+
+/**
+ * Resolve the session working directory and optional remote host id from the client
+ * `sessions` service. Reads are best-effort and guarded: a missing service, session or
+ * projection simply yields undefined and lets the caller report a named failure.
+ * @param sessions - the `sessions` service from `ctx.get('sessions')`, if available.
+ * @param sessionId - conversation whose evidence is being opened.
+ * @returns the working directory and host id when the shell exposes them.
+ */
+function locateCwd(sessions: SessionsLike | undefined, sessionId: string): { cwd: string | undefined, hostId: string | undefined } {
+  let bound: ReturnType<NonNullable<SessionsLike['binding']>> | undefined
+  try {
+    bound = sessions?.binding?.(sessionId)
+  } catch {
+    bound = undefined
+  }
+  let raw: unknown
+  try {
+    raw = bound?.session?.projections?.faceOf?.('workingDirectoryHost')?.getSnapshot?.()
+  } catch {
+    raw = undefined
+  }
+  const host = typeof raw === 'object' && raw !== null && typeof (raw as WorkingDirectoryHost).id === 'string' && typeof (raw as WorkingDirectoryHost).cwd === 'string'
+    ? raw as { id: string, cwd: string }
+    : undefined
+  let listed: string | undefined
+  try {
+    const row = sessions?.list?.getSnapshot?.().byId?.[sessionId]
+    listed = typeof row?.projectionValues?.workingDirectory === 'string' ? row.projectionValues.workingDirectory : row?.cwd
+  } catch {
+    listed = undefined
+  }
+  let executed: string | undefined
+  try {
+    executed = bound?.session?.executionWorkingDirectory?.()
+  } catch {
+    executed = undefined
+  }
+  return { cwd: host?.cwd ?? executed ?? listed, hostId: host?.id }
 }
 
 interface SidebarRightTabsLike {
@@ -115,8 +194,8 @@ function DeckGlyph({ size = 15 }: { size?: number }): JSX.Element {
  * The Session panel has no public toggle service (its visibility is private to
  * `dsh-client-ui-session-panel`), so this uses the stable DOM marks the panel publishes:
  * the header toggle and the per-section `data-session-panel-section` attribute. Returns
- * false when the section or a usable toggle is absent, letting the caller fall back to
- * the right-sidebar tab.
+ * false when the section or a usable toggle is absent. v0.10 calls this only as the
+ * fallback when `sidebarRight.openTab` is unavailable or refuses.
  * @param slots - slot ledger used to confirm this plugin's section is registered.
  * @returns true when a Session panel was found and opened or revealed.
  */
@@ -208,13 +287,80 @@ export function apply(ctx: CtxLike): void {
     return
   }
 
+  // The live card is the right-sidebar tab. Both handles are assigned by the service
+  // injections below; the helpers close over these bindings so they always read the
+  // current mount state when an entry is clicked.
+  let face: MissionFace | null = null
+  let nav: SidebarRightLike | null = null
+
+  /**
+   * Open the live mission card in the right sidebar.
+   *
+   * This is the single action behind every entry point: the composer dock, the floating
+   * summary's "Open mission card" button and the chat snapshot's "Open current mission
+   * card" button. `sidebarRight.openTab(TAB_KIND)` is tried first (synchronously, guarded
+   * because a shell without a mounted sidebar can throw); only when that surface is
+   * absent or refuses does the old DOM-based floating Session-panel fallback run.
+   */
+  const openFullCard = (): void => {
+    const target = nav
+    const openTab = target?.openTab
+    if (target !== null && typeof openTab === 'function') {
+      try {
+        openTab.call(target, TAB_KIND)
+        return
+      } catch {
+        /* the right sidebar is unavailable in this shell; try the Session-panel fallback */
+      }
+    }
+    try {
+      openMissionAside(slots)
+    } catch {
+      /* neither surface is available in this shell */
+    }
+  }
+
+  /**
+   * Open one evidence file reference in the right sidebar's file preview.
+   *
+   * The reference may carry `:line` / `:line:column`; only the line travels in
+   * `openResource` params. A relative path needs the session working directory, so the
+   * click-time `sessions` read resolves it and the call fails cleanly (`no-cwd`) when the
+   * shell exposes none. `sessions` is read on demand and never added to the module's
+   * required `inject` deps, so a shell without it still loads the card. Every failure is
+   * returned as `{ ok: false, error }` — this function never throws at the click site.
+   * @param sessionId - conversation that owns the evidence record.
+   * @param ref - evidence reference (file path, optionally with a trailing line).
+   * @returns whether the right sidebar accepted the resource open, or a named failure.
+   */
+  const openEvidenceFile = async (sessionId: string | undefined, ref: string): Promise<OpenFileResult> => {
+    try {
+      if (typeof sessionId !== 'string' || sessionId === '') return { ok: false, error: 'no-session' }
+      const { path, line } = parseFileRef(ref)
+      const { cwd, hostId } = locateCwd(ctx.get('sessions') as SessionsLike | undefined, sessionId)
+      if (!isAbsPath(path) && (cwd === undefined || cwd === '')) return { ok: false, error: 'no-cwd' }
+      const target = nav
+      const openResource = target?.openResource
+      if (target === null || typeof openResource !== 'function') return { ok: false, error: 'no-sidebar' }
+      openResource.call(target, fileAddressFor(sessionId, cwd, path, hostId), line === undefined ? undefined : { params: { line } })
+      return { ok: true }
+    } catch (error) {
+      return { ok: false, error: String((error as Error)?.message ?? error) }
+    }
+  }
+
   // ---------- chat tool cards ----------
   for (const tool of CARD_TOOL_NAMES) {
     try {
       const compact = !FULL_CARD_TOOLS.has(tool)
       const component = (props: ToolviewProps) => (
         <SafeBoundary fallback={null}>
-          <MissionCard {...props} t={props.t ?? translate} compact={compact} />
+          <MissionCard
+            {...props}
+            t={props.t ?? translate}
+            compact={compact}
+            {...(compact ? {} : { onOpenCurrent: openFullCard })}
+          />
         </SafeBoundary>
       )
       registerSlot(
@@ -229,8 +375,6 @@ export function apply(ctx: CtxLike): void {
   }
 
   // ---------- right-sidebar panel ----------
-  let face: MissionFace | null = null
-  let nav: SidebarRightLike | null = null
   try {
     // Mount the Handwritten Host-for-Client contribution first: the panel cannot read
     // anything until the namespace service exists. A failure here leaves the panel in its
@@ -321,6 +465,10 @@ export function apply(ctx: CtxLike): void {
         inject: () => ({
           snapshot: (sessionId: string) => callSnapshot(face, sessionId),
           team: (sessionId: string) => callTeam(face, sessionId),
+          // Evidence "Open" in the sidebar: resolve the resource address at click time and
+          // hand it to the right sidebar's file preview. Never throws; failures come back
+          // as `{ ok: false, error }` for the row to show as a non-blocking notice.
+          openFile: (sessionId: string, ref: string): Promise<OpenFileResult> => openEvidenceFile(sessionId, ref),
         }),
       }, ((props: PanelProps) => (
         <SafeBoundary fallback={<p style={{ margin: 0, padding: '12px 14px', fontSize: 12.5, color: 'var(--dsw-alias-state-error-primary, #f16d6d)' }}>{translate('panel.error')}</p>}>
@@ -360,20 +508,15 @@ export function apply(ctx: CtxLike): void {
       name: 'conversation.session.panel.section',
       id: ASIDE_SECTION_ID,
       order: 1000,
-      label: () => translate('panel.title'),
+      label: () => translate('aside.title'),
       locale: NS,
       priority: SIDEBAR_PRIORITY,
       inject: () => ({
         snapshot: (sessionId: string) => callSnapshot(face, sessionId),
         // The aside shows only mission data; no git/team probe is needed for this surface.
         team: async () => ({ ok: true as const, team: emptyTeamView() }),
-        openSidebar: () => {
-          try {
-            nav?.openTab?.(TAB_KIND)
-          } catch {
-            /* the sidebar may be unavailable in this shell */
-          }
-        },
+        // The summary has exactly one action: open the live card in the right sidebar.
+        openSidebar: openFullCard,
       }),
     }, ((props: PanelProps) => (
       <SafeBoundary fallback={null}>
@@ -394,18 +537,8 @@ export function apply(ctx: CtxLike): void {
       priority: SIDEBAR_PRIORITY,
       inject: () => ({
         snapshot: (sessionId: string) => callSnapshot(face, sessionId),
-        openDeck: () => {
-          try {
-            if (openMissionAside(slots)) return
-          } catch {
-            /* the floating Session panel is unavailable; fall back to the tab */
-          }
-          try {
-            nav?.openTab?.(TAB_KIND)
-          } catch {
-            /* the sidebar may be unavailable in this shell */
-          }
-        },
+        // One click goes straight to the live card (no floating panel first).
+        openDeck: openFullCard,
       }),
     }, ((props: DockProps) => <MissionDock {...props} />) as never)
   } catch (error) {

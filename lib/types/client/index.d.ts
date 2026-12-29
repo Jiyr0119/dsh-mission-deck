@@ -1,6 +1,11 @@
 import { type SlotsLike } from './register-slot';
 /** Stable id of the Mission section in the floating Session panel. */
 export declare const ASIDE_SECTION_ID = "mission-deck";
+/** Outcome of asking the right sidebar to open one evidence reference. */
+export interface OpenFileResult {
+    readonly ok: boolean;
+    readonly error?: string;
+}
 interface CtxLike {
     get(name: string): unknown;
     effect(fn: () => (() => void) | void): unknown;
@@ -14,8 +19,8 @@ export declare const inject: string[];
  * The Session panel has no public toggle service (its visibility is private to
  * `dsh-client-ui-session-panel`), so this uses the stable DOM marks the panel publishes:
  * the header toggle and the per-section `data-session-panel-section` attribute. Returns
- * false when the section or a usable toggle is absent, letting the caller fall back to
- * the right-sidebar tab.
+ * false when the section or a usable toggle is absent. v0.10 calls this only as the
+ * fallback when `sidebarRight.openTab` is unavailable or refuses.
  * @param slots - slot ledger used to confirm this plugin's section is registered.
  * @returns true when a Session panel was found and opened or revealed.
  */

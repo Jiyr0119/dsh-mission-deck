@@ -72,6 +72,8 @@ export interface EvidenceView {
     readonly stale: boolean;
     /** True for measured kinds with no verifiable commit tip (or unknown HEAD); never covers. */
     readonly unverifiable: boolean;
+    /** Acceptance ids this record claims to cover; omitted on snapshots written before v0.10. */
+    readonly acceptance?: readonly number[];
     /** ISO-8601 time the record was written. */
     readonly at: string;
 }
@@ -174,6 +176,12 @@ export interface MissionSnapshot {
     readonly resumedFrom: string | null;
     /** Reviewer state, or null when no review was requested. */
     readonly review: ReviewView | null;
+    /**
+     * Close checks in effect when this snapshot was produced. Additive in v0.10; absent
+     * on older snapshots, where the UI falls back to the default policy. The sidebar's
+     * next step uses it to know whether a review actually blocks closing.
+     */
+    readonly closePolicy?: ClosePolicy;
     /** Counts shown in the card footer and used by tests. */
     readonly counts: {
         readonly evidence: number;

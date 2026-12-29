@@ -138,6 +138,26 @@ describe('mission_evidence', () => {
     expect(afterNote.status).toBe('active')
   })
 
+  it('keeps the claimed acceptance ids on evidence rows in mission_evidence, mission_status and mission_close', async () => {
+    await run('mission_start', { goal: 'g', acceptance: ['one', 'two'] })
+    const recorded = await run('mission_evidence', {
+      kind: 'test',
+      ref: 'run_1',
+      tip: 'aaaaaaa',
+      acceptance: [1, 2],
+    })
+    expect(recorded.evidence[0]?.acceptance).toEqual([1, 2])
+
+    // Evidence recorded without acceptance ids projects as an empty list.
+    await run('mission_evidence', { kind: 'note', ref: 'claim', note: 'no criterion' })
+    const status = await run('mission_status')
+    expect(status.evidence.map((record) => record.acceptance)).toEqual([[1, 2], []])
+
+    const closed = await run('mission_close', { outcome: 'delivered' })
+    expect(closed.closed).toBe(true)
+    expect(closed.evidence.map((record) => record.acceptance)).toEqual([[1, 2], []])
+  })
+
   it('marks evidence stale when HEAD moves and withdraws its coverage', async () => {
     await run('mission_start', { goal: 'g', acceptance: ['one'] })
     await run('mission_evidence', { kind: 'test', ref: 'run_18', tip: 'aaaaaaa', acceptance: [1] })

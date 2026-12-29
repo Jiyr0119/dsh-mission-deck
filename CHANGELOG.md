@@ -1,5 +1,70 @@
 # Changelog
 
+## 0.10.0 — 2026-12-29
+
+**入口收敛到右侧栏唯一实时「任务卡」：任务条、悬浮面板与聊天快照改成摘要或只读快照；右侧栏新增覆盖环、证据构成图、验收/证据筛选联动与反查、按实际关闭策略判断复核阻塞的下一步引导、复制 ref 与打开文件证据。**
+
+### Changed
+
+- **入口收敛。** 输入框上方任务条的按钮文案从「打开任务卡 ↗」改为「查看任务卡」；任务条、悬浮面板的「打开任务卡」与聊天快照的「打开当前任务卡」现在共用 `index.tsx` 的 `openFullCard()`：优先同步调用 `sidebarRight.openTab(TAB_KIND)` 打开右侧栏，只有侧栏不可用或调用同步抛错时才回退旧的 `openMissionAside(slots)`（通过平台 DOM 标记打开会话面板并滚到任务区块）。右侧栏标签与面板标题统一为「任务卡」（`tab.title` / `panel.title`）；会话悬浮区块标题改为「当前任务」（`aside.title`）。
+- **会话悬浮面板只做摘要。** `MissionAsideView` 重写为「当前任务」摘要：原生状态行（状态点、状态词、`covered/total`）、最多 3 行目标、20px `CoverageRing` + `x/y` + 待补/已冻结/全覆（`aside.pending` / `aside.frozen` / `panel.allCovered`）、单行 `next.short.*`、最近一次读取失败提示（`panel.staleRead`）和单个「打开任务卡」按钮。原来的三条折叠行（验收 / 计划 / 证据）、验收/证据明细与「刷新」按钮全部移除；没有任务时不渲染，不占空区块。
+- **聊天完整卡改为摘要式只读快照。** `mission_status` 与 `mission_close` 不再渲染旧完整卡或旧五段区块，而是渲染 `MissionCardView` 快照：标题「任务卡」+「快照 · 只读」徽标 + 任务 id + 状态 chip、目标、44px `CoverageRing`、`EvidenceComposition` 与证据/实测/自述/已过期/不可验证四项计数、静态验收小格（`✓ / ! / ~ / ? / ○`，不可点，带 `role="img"` 与状态标签）、一行下一步、脚注，以及仅在注入 `onOpenCurrent` 时出现的「打开当前任务卡」按钮。不再渲染证据行、复制、打开、「显示全部」或验收/计划/证据明细；高频工具 `mission_start`、`mission_evidence`、`mission_plan`、`mission_review` 仍走 `MissionCompactView` 一行摘要。快照记录调用当时的任务状态，不跟随后续轮询或右侧栏筛选。
+- **右侧栏成为唯一实时完整卡（`panel.tsx` / `sections.tsx` 重写）。** 标题栏显示「任务卡」、「实时 · 自动刷新」或「已关闭 · 计数冻结」状态与刷新按钮；内容依次为：
+  - 概览：64px 分段 `CoverageRing`、状态 chip、目标（最多四行）、覆盖图例（已覆盖 / 需关注 / 无证据）与短计数、`NextStepBlock`、复核 / 接受 / 续接标记；
+  - 验收：全部 / 未覆盖 / 已覆盖筛选（带计数，`aria-pressed`）；每行是按钮（`aria-pressed`），选中后证据区只显示该验收关联的记录并把焦点移到证据标题；点选证据行时反查高亮它指向的验收（「eX 指向」）；提供空态、清除筛选与清除选中；
+  - 证据：`EvidenceComposition` 构成条、全部 / 实测 / 自述 / 已过期 / 不可验证筛选（带计数与各自图例）、默认最新 6 条、`显示 X / N 条` 计数与「显示全部 / 收起」；每条显示 kind、ref、状态说明、关联验收、记录时间，以及复制/打开操作；
+  - 计划（步骤与依据）、历史、团队与上下文、只读提示，Star 行仍保持在最后。
+- **交互状态与下一步。** 选中、筛选、展开由 `derived.ts` 的 `reconcileSelection` 调和：2.5 秒轮询同一任务时保持选中/筛选/展开；`sessionId` 或 mission id 变化时重置；筛选、收起或数据变化导致选中验收不可见、选中的证据不在可见列表、或证据关联的验收被筛掉时自动清除对应选中，并通过 `aria-live` 播报（`ev.announce.*`）。焦点移动与滚动只由点击等事件触发，轮询不抢占焦点、不改变滚动位置。下一步（`nextStepOf`）优先级：已关闭 → 阻塞性复核（仅当 `closePolicy.review === 'required'` 且复核为 `requested` / `objected` / 非 fresh）→ 存在未覆盖验收 → `canClose` 为真（ready）→ 等待；等待态带 `reason: 'review' | 'user' | 'unknown'`：`review` 使用既有等待复核文案，`user`（`acceptance: user` 且不是复核原因）显示等待用户确认，其余显示等待交付确认；悬浮摘要与聊天快照的短句相应选 `next.short.waiting` / `next.short.waiting.user` / `next.short.waiting.unknown`。策略不要求复核时，已记录的复核（含旧 `objected` 或过期 `pass`）不再阻塞：全覆盖且 `canClose` 为真时直接进入 ready；`acceptance: user` + `review: off` 显示等待用户确认，不再被误标为「阻塞 · 复核」。未覆盖项逐条显示自述 / 已过期 / 不可验证 / 无证据原因并带「定位」按钮，复核显示状态、异议原因（reason）与修复建议（fix），已关闭显示 outcome、summary、关闭时间（取 `updatedAt`）与冻结措辞。
+- **证据操作。** 复制（所有 kind 可复制）：优先 `navigator.clipboard.writeText`，失败时降级为隐藏 `textarea` + `document.execCommand('copy')`（执行后恢复原焦点），再失败提示手动选择；成功/失败都经 `aria-live` 反馈（短暂 toast），且只在发起时的会话与 mission id 仍一致时显示。打开文件：仅 `kind === 'file'` 且宿主注入 `openFile` 时显示「打开」；`index.tsx` 的 `openEvidenceFile(sessionId, ref)` 用 `parseFileRef` 拆出 `:line` / `:line:col`，点击时经 `ctx.get('sessions')` 解析会话工作目录与 hostId（`sessions.binding(sessionId).session.projections.faceOf('workingDirectoryHost')` → `executionWorkingDirectory()` → list 行回退），由 `fileAddressFor` 生成 `dsh-resource://file/session/<sessionId>/<absolute path>`（`hostId` 非空时追加 `?host=`），再调用 `sidebarRight.openResource(address, { params: { line } })`。无 session、无 cwd、无侧栏或调用抛错时返回 `{ ok: false, error }` 并通过 `ev.openFailed` 提示，不阻塞任务卡。`sessions` 只在点击时按需读取，没有加入 `export const inject`，避免缺少该服务的宿主整插件被门控。
+- **无障碍与状态播报。** 筛选 chip 与验收 / 证据行使用 `aria-pressed` 与 `aria-controls`；`MissionPanelView` 用 `useId()` 为每个面板生成独立的列表 / 标题 id，多实例下 `aria-controls` / `aria-labelledby` 仍指向本面板；保留紧凑的 `aria-live` 状态区，新增独立的操作播报区（`ev.announce.*`）与复制/打开反馈区（`role="status"`），`aria-atomic`；空态与错误提示可读，焦点在点击后落到证据标题/对应行，清除操作把焦点交回对应的验收 / 证据行或筛选控件；卡片与悬浮摘要的下一步行使用 `role="note"`，`aria-label` 包含正文与 reason/fix；更新文案全部中英成对（`locales.ts` parity 测试保证）。
+- **数据与快照字段。** 快照的 `EvidenceView` 新增可选 `acceptance?: readonly number[]`：`src/host/mission.ts` 的 `cardFields` 从既有 `EvidenceRecord.acceptance` 投影（浅拷贝 `[...record.acceptance]`）；`parseSnapshot` 保留该字段，旧快照缺失时按 `[]` 解析。`MissionSnapshot` 另新增可选 `closePolicy?: ClosePolicy`（`{ acceptance: 'auto' | 'user'; review: 'off' | 'required' }`）：`snapshotOf(..., policy)` 把实际生效的关闭策略写入快照（含 empty 分支），`emptySnapshot()` 带默认 `{ acceptance: 'auto', review: 'off' }`；`parseSnapshot` 保留并校验该字段（未知值归一到 `auto` / `off`），旧快照缺失时为 `undefined`，界面按默认 `auto/off` 处理。两个字段都是 additive：`journal` 事件格式未变，`digestOfFields`、覆盖判定与关闭规则均未改。右侧栏的验收筛选、证据反查与链接计数只依赖 `acceptance`，不解析 ref；v0.10 之前写入、未声明 `acceptance` 的证据不会匹配任何验收，但可正常显示和复制；下一步则依据 `closePolicy` 判断复核是否真正阻塞。
+- **文档与版本元数据。** `package.json` 版本 `0.9.3` → `0.10.0`，更新中英合并 `description`（唯一实时右侧栏任务卡、覆盖环与证据构成、聊天只读快照、悬浮摘要、三入口直达右栏），keywords 增加 `visualization`、`link`、`accessibility`；`engines`、依赖、devDependencies 与兼容矩阵不变。README（中英）、`docs/DETAIL`（中英）、`docs/COMPARISON`（中英）与 `test/assembly.test.ts` 的版本/头部断言同步到 0.10.0，旧版本历史条目保留。
+
+### Added
+
+- **`src/client/derived.ts`**：纯函数派生层（不依赖 React、DOM 或 Remote）——`evidenceStatus`（self → stale → unverifiable → measured）、`acceptanceReason`（covered → expired → selfOnly → unverifiable → none）、`coverageOf`、`filterAcceptance`、`filterEvidence`、`evidenceListOf`（默认最新 6 条、筛选/选中验收时自动展开、`total` 恒为全量证据数）、`nextStepOf`、`reconcileSelection` 及对应类型。
+- **`src/client/viz.tsx`**：纯 SVG / 内联样式数据图形——`CoverageRing`（每个验收一条弧段，支持 20 / 44 / 64px，中心分数与说明在 ≥40px 显示）与 `EvidenceComposition`（实测 → 自述 → 已过期 → 不可验证四段构成条，零计数省略、全零保留轨道）；颜色全部来自 DSH 语义 token，带 `role="img"` 与完整 `aria-label`，不引入外部图表库，不做 I/O。
+- **`src/client/file-address.ts`**：`isAbsPath`、`parseFileRef`、`fileAddressFor`，处理相对/绝对路径、Windows 分隔符、URL 编码与 `?host=` 远程主机参数。
+- **测试。** 新增 `test/derived.test.ts`（43 项）、`test/viz.test.tsx`（11 项）、`test/file-address.test.ts`（15 项）；更新 `card`、`aside`、`dock`、`client-apply`、`panel`、`mission`、`tools` 等测试以覆盖入口收敛、摘要视图、筛选/选中/反查、复制与打开、快照字段投影（`acceptance` 与 `closePolicy`）、按关闭策略判定阻塞性复核与等待原因、轮询合并/不可见跳过、多实例 id、异步反馈隔离与旧快照兼容。
+
+### Fixed
+
+- **选中状态悬空。** 2.5 秒轮询、筛选或收起导致选中的验收不可见、选中的证据不在可见列表、或其关联验收被筛掉时，`reconcileSelection` 自动清除对应选中并通过 `aria-live` 播报；轮询本身不移动焦点、不改变滚动位置（只在点击后设置焦点/滚动请求）。
+- **旧快照兼容。** 旧快照或 v0.10 之前写入的证据缺少 `evidence[].acceptance` 时按 `[]` 解析，验收筛选与证据反查为空而不是误匹配或抛错；旧快照缺少 `closePolicy` 时按默认 `auto/off` 处理。
+- **下一步误标复核阻塞。** `nextStepOf` 仅在 `closePolicy.review === 'required'` 且复核为 `requested` / `objected` / 非 fresh 时进入 `review` 阻塞分支；`review: off` 时旧复核记录不再阻塞（全覆盖且 `canClose` 为真时直接 ready），`acceptance: user` 且非阻塞性复核原因时进入等待用户确认（`reason: 'user'`），其余等待为 `unknown`，不再把「等待用户确认 / 等待交付确认」显示成复核阻塞。等待态提供 `next.waiting.user.title/sub` 与 `next.waiting.unknown.title/sub`，摘要短句对应 `next.short.waiting.user/unknown`。
+- **轮询防饿死与后台轮询。** 右侧栏与任务条对同一会话合并进行中的读取：上一次读取未返回时，下一次轮询跳过而不是递增序号把结果作废（慢读取不再永远无法提交，也不会堆积请求）；右侧栏在文档隐藏或滚动容器不可见（如未选中的 keep-mounted 右栏标签）时跳过轮询；任务条捕获读取异常，避免未处理的 Promise 拒绝。切换会话仍会开启新读取并丢弃旧结果。
+- **多实例 DOM id 与异步反馈串台。** `MissionPanelView` 用 `useId()` 为每个面板生成 `*-acceptance-list` / `*-acceptance-heading` / `*-evidence-list` / `*-evidence-heading`，背景会话或分栏多实例并存时 `aria-controls` / `aria-labelledby` 仍指向本面板。复制降级用的隐藏 `textarea` 在 `execCommand('copy')` 后恢复原焦点；复制 / 打开的异步反馈绑定发起时的会话与 mission id，切换会话或任务后不再显示旧反馈；`fileAddressFor` 对空字符串 `hostId` 不再生成 `?host=`。
+- **操作反馈。** 复制在异步剪贴板不可用或被拒绝时降级为隐藏 `textarea` + `execCommand('copy')`，仍失败提示手动选择；打开文件失败返回具名 `{ ok: false, error }` 并显示 `ev.openFailed` 非阻塞提示，不再静默失败。卡片与悬浮摘要的下一步行使用 `role="note"`，`aria-label` 包含正文与 reason/fix（复核阻塞时不再只靠 `title` 提示）。
+- **`sessions` 不门控插件。** 打开证据文件按需读取 `sessions` 服务，不进入模块 `inject` 列表；缺少该服务的宿主照常加载任务卡，只是打开文件返回 `no-session` / `no-cwd` / `no-sidebar` 等具名失败。
+
+### Unchanged
+
+- 七个工具的名称、参数与返回语义（快照仅新增可选 `evidence[].acceptance` 与 `closePolicy`）；`/deck` 子命令；五项配置（`dataDir`、`maxAcceptance`、`acceptance`、`review`、`reviewProvider`）；journal 位置、事件格式与 `0600` 权限；归档与复核映射；`missions/closed` 冻结口径；`digestOfFields`；Remote 的 `snapshot` / `team` 方法（`TeamView` 结构不变）；DSH 兼容基线 0.4.0-rc.1（`engines.dsh` `>=0.4.0-rc.1 <0.5.0-0`、`@deepseek-ai/cordis` `~4.3.0`、`@deepseek-ai/dsh-typert-protocol` `0.4.0-rc.1`）；无新增依赖、无新增网络请求；插件仍不改会话日志、不写工作区。
+
+### Verified
+
+- **自动化。** `pnpm vitest run`：17 个测试文件、385 项全部通过（含新增 `derived` 43、`viz` 11、`file-address` 15，以及 `assembly` 的版本/文档头部/README 断言）；`pnpm typecheck` 通过；`pnpm check`（`typecheck` + `test` + `build` + `smoke`）在最终代码上通过，`lib/` 已重建。
+- **真实隔离 DSH Web 验收。** 环境：DSH 0.4.0-rc.1，隔离 `DSH_HOME`（临时目录）+ web profile（`base` + `web-app` + 本地 link 插件）；复制真实会话并注入临时 journal fixture（10 条证据：实测 6 / 自述 1 / 已过期 2 / 不可验证 1，覆盖 5/8）；隔离 Web 以仓库为进程 cwd，使 HEAD 可解析；Playwright HeadlessChrome 159，视口 1280×720。结果：
+  - 任务条「查看任务卡」打开右侧栏「任务卡」标签并出现完整卡；重开后仍工作。
+  - 右侧栏：显示 5/8、10 条证据、`显示 6 / 10 条`；下一步列出 #3 自述、#4 已过期、#5 不可验证且可定位；点 #3 后证据只剩 1 条（`e-fx3`，自述）且焦点落在证据标题；点 #4 后为 2 条已过期；#4 + 证据筛选「实测」→ 0 行、计数 0/10、选中保留、空态可清除；「已过期」筛选 2 条；「不可验证」筛选 1 条；清除筛选回到 6/10；「显示全部」→ 10 行、`10 / 10` 与「收起」；点 `e-fx2` 后验收 #1、#2 出现「e-fx2 指向」高亮；复制 `e-fx4` 出现 toast「已复制 e-fx4 的 ref：pnpm test -- legacy-overflow」；点 file 证据 `e-fx2` 的「打开」→ 右侧栏新增并选中 `panel.tsx` 标签，文件预览定位到第 418 行（截图确认）。
+  - 悬浮「会话面板」：显示「当前任务」摘要（进行中、5/8、目标、3 条待补、下一步、打开任务卡），无折叠行与刷新；点「打开任务卡」选中右侧栏「任务卡」标签（宿主会话面板本身无法被插件主动关闭，保持打开——已知平台限制）。
+  - 轮询与筛选联动：选中 #3 后等待 3.5 秒仍保持；切验收筛选「已覆盖」→ 选中被清除、证据回到 6/10、筛选生效。
+  - 深色主题：用 Playwright `emulateMedia({ colorScheme: 'dark' })` 触发 DSH system theme，右侧栏深浅 token 正常、内容可读（未存截图，人工查看）。
+  - 聊天快照卡：真实会话里可挂载快照卡标记（旧轮次因被宿主判为中断而 hidden）；通过其隐藏卡按钮点击验证「打开当前任务卡」可选中右侧栏「任务卡」标签；可见态渲染由组件测试保证。
+  - 控制台：仅有复制会话 fixture 的 `/api/changes.summary` 404（已知 fixture 问题），无插件脚本错误；启动期 slot 未声明 warning 随后消失。
+- **未验证。** Safari / Firefox、真实远程 / SSH host、真实剪贴板权限差异、真实会话面板的主动关闭、细粒度对比度自动审计，以及非 Chromium 的布局。
+- 独立复核后的修正（`closePolicy` 与下一步规则、轮询合并、多实例 id、反馈隔离、空 `hostId`、`role="note"` 等）不改变上述浏览器验收结论。
+
+### Known limits
+
+- **悬浮会话面板会保持打开。** 点击「打开任务卡」只负责选中右侧栏「任务卡」标签；会话面板的可见性状态私有于 `dsh-client-ui-session-panel`，插件没有关闭它的公开接口，因此面板会留在打开状态（宿主行为）。旧的 DOM 回退路径（`openMissionAside`）仍依赖 `data-session-panel-toggle` / `data-session-panel-section` / `data-section-collapse` 标记；标记改名时右侧栏路径不受影响。
+- **文件行号只对纯文本 / Code 预览生效。** 打开文件证据时 `line` 通过 `openResource` 的 `params` 传入；Markdown、PDF、Office 等预览会忽略行号，只打开文件。
+- **工作区外路径不做围栏。** 证据 ref 里的 `../` 与工作区外绝对路径按平台自身行为解析，任务舱不额外拦截；证据 ref 本身来自模型工具，右栏只负责把地址交给平台。
+- **打开文件需要可解析的会话工作目录与右侧栏 `openResource`。** 缺 session、缺 cwd、缺侧栏或调用抛错时返回具名失败并显示 `ev.openFailed`；`sessions` 服务只在点击时按需读取，不加入 `inject`。
+- **复制依赖浏览器剪贴板。** 异步剪贴板被拒绝时降级到 `execCommand('copy')`；仍失败时提示手动选择 ref。未在真实受限权限环境与多浏览器中验证。
+- **聊天快照是历史快照。** 它不跟随 2.5 秒轮询，也不参与右侧栏的筛选/选中；实时状态以右侧栏为准。
+- **旧快照缺 `closePolicy`。** 下一步按默认 `auto/off` 解释：若原配置为 `review: required`，旧快照中的复核不会被判定为阻塞（可能落入等待交付确认）；当前宿主的新快照始终携带该字段。
+
 ## 0.9.3 — 2026-12-28
 
 **适配 DSH 0.4.0-rc.1：客户端 Remote 关联服务键迁到 `remote:jiyr0119MissionDeck`，平台依赖、engines 与兼容矩阵对齐 0.4.0-rc.1。**
